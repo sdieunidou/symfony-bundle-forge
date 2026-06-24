@@ -109,6 +109,76 @@ $ php scripts/audit.php ./acme-greeting-bundle
   Verdict : État de l'art — tous les MUST passent
 ```
 
+## 🧪 Worked example — an avatar bundle, from idea to the community
+
+A real, recurring Symfony need: building **avatar URLs** (Gravatar, initials, …) for user profiles.
+Here is the full path. _Every step below was actually run and measured with this plugin._
+
+**1 · Scaffold**
+
+```text
+/forge:new Acme Avatar "Generate avatar URLs from pluggable providers (Gravatar, initials, …)"
+```
+
+The generator emits 50 files; the immediate audit reports **57/57 MUST**.
+
+**2 · Adapt the example to the domain.** The skeleton ships a *greeting* reference; `/forge:new`
+adapts it to avatars while preserving the architecture — `AvatarProviderInterface` (extension point) +
+`#[AsAvatarProvider]` attribute + `AvatarUrlGenerator` (public `@api` service) + a `final @internal`
+compiler pass that validates the default style at compile time + an `acme_avatar:diagnose` command +
+a zero-config `TreeBuilder` (`default_style`, `default_size` with `min`/`max`, a `gravatar_fallback`
+enum). Built-in providers: Gravatar and UI-Avatars.
+
+```php
+use Acme\AvatarBundle\Contracts\AvatarUrlGeneratorInterface;
+
+public function __construct(private readonly AvatarUrlGeneratorInterface $avatars) {}
+// ...
+$this->avatars->url('ada@example.com');                // https://www.gravatar.com/avatar/…?s=80&d=identicon
+$this->avatars->url('Ada Lovelace', 128, 'initials');  // https://ui-avatars.com/api/?name=Ada%20Lovelace&size=128
+```
+
+Adding a provider is one attribute — no service config:
+
+```php
+#[AsAvatarProvider(style: 'dicebear', priority: 10)]
+final class DiceBearProvider implements AvatarProviderInterface { /* getStyle(): string; url(...): string */ }
+```
+
+**3 · Measure (run for real)**
+
+```text
+$ php bin/console acme_avatar:diagnose ada@example.com
+  gravatar (default)   https://www.gravatar.com/avatar/3e3417d7…?s=80&d=identicon
+  initials             https://ui-avatars.com/api/?name=ada%40example.com&size=80
+
+$ composer test && composer phpstan && composer cs
+  PHPUnit : OK — 10 tests, 29 assertions          (exit 0)
+  PHPStan : level 8 — No errors                   (exit 0)
+  CS      : 0 files to fix                         (exit 0)
+
+$ /forge:audit
+  MUST 57/57 · weighted 92.8 % · État de l'art
+```
+
+**4 · Release & ship to the community**
+
+```text
+/forge:release-check          # rubric MUST + composer validate + PHPStan + CS + PHPUnit + hygiene
+git init && git add -A && git commit -m "Initial release" && git tag v1.0.0
+git remote add origin git@github.com:acme/avatar-bundle.git && git push -u origin main --tags
+```
+
+- **Packagist** — submit the GitHub URL and enable the auto-update webhook. The `composer.json`
+  already carries `type: symfony-bundle`, an SPDX license, rich metadata and an `extra.branch-alias`.
+- **Flex recipe** — open a PR to [`symfony/recipes-contrib`](https://github.com/symfony/recipes-contrib)
+  with a `manifest.json` that registers the bundle and drops a default `config/packages/acme_avatar.yaml`,
+  for zero-config installs.
+- **Docs** — the generated `docs/` (RST) publishes on symfony.com via the shipped `.symfony.bundle.yaml`.
+
+> The plugin itself is validated headless: `claude -p "/forge:new …" --plugin-dir .` generates a
+> 57/57-MUST bundle, and `claude -p "/forge:audit …"` scores it — both verified end-to-end.
+
 ## 📐 The rubric in one screen
 
 15 dimensions: **architecture · dependency-injection · configuration · code-style · static-analysis ·

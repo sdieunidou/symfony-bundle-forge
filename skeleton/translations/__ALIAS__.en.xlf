@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xliff xmlns="urn:oasis:names:tc:xliff:document:2.0" version="2.0" srcLang="en" trgLang="en">
+    <file id="__ALIAS__.en">
+        <unit id="greeting.style.unknown">
+            <segment>
+                <source>greeting.style.unknown</source>
+                <target>Unknown greeting style "{style}".</target>
+            </segment>
+        </unit>
+        <unit id="greeting.diagnose.no_styles">
+            <segment>
+                <source>greeting.diagnose.no_styles</source>
+                <target>No greeting styles are registered.</target>
+            </segment>
+        </unit>
+    </file>
+</xliff>

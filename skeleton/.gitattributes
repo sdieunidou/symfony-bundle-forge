@@ -1,0 +1,16 @@
+* text=auto eol=lf
+
+/.editorconfig    export-ignore
+/.gitattributes   export-ignore
+/.gitignore       export-ignore
+/.doctor-rst.yaml export-ignore
+/.php-cs-fixer.dist.php export-ignore
+/.symfony.bundle.yaml export-ignore
+/.github          export-ignore
+/docs             export-ignore
+/tests            export-ignore
+/infection.json5  export-ignore
+/phpstan.dist.neon export-ignore
+/phpunit.xml.dist export-ignore
+/CONTRIBUTING.md  export-ignore
+/UPGRADE.md       export-ignore

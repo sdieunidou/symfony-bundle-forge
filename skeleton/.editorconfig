@@ -1,0 +1,35 @@
+; EditorConfig — https://editorconfig.org
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.php]
+indent_size = 4
+
+[*.{yaml,yml}]
+indent_size = 4
+
+[*.xml]
+indent_size = 4
+
+[*.{json,md}]
+indent_size = 4
+
+[*.neon]
+indent_style = space
+indent_size = 4
+
+[*.rst]
+indent_size = 4
+
+[*.{xlf,xliff}]
+indent_size = 4
+
+[Makefile]
+indent_style = tab

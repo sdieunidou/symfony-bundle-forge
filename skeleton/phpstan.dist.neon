@@ -1,0 +1,24 @@
+includes:
+    - vendor/phpstan/phpstan-strict-rules/rules.neon
+    - vendor/phpstan/phpstan-deprecation-rules/rules.neon
+    - vendor/phpstan/phpstan-phpunit/extension.neon
+    - vendor/phpstan/phpstan-phpunit/rules.neon
+    - vendor/phpstan/phpstan-symfony/extension.neon
+    - vendor/phpstan/phpstan-symfony/rules.neon
+
+parameters:
+    level: 8
+    paths:
+        - src
+    ignoreErrors:
+        # loadExtension(array $config) overrides AbstractBundle's plainly-typed
+        # `array` parameter: adding a value type would break parameter
+        # contravariance, so the missing iterable value type is unavoidable here.
+        - identifier: missingType.iterableValue
+    # No baseline: a greenfield bundle has no legacy errors to bury. If a
+    # suppression is ever unavoidable, use a scoped inline @phpstan-ignore.
+    # Only src/ is analysed: the test kernel inherits framework PHPDoc that is
+    # version-dependent (e.g. BundleInterface moved in Symfony 8.1), which would
+    # otherwise force cross-version-unsafe ignores. Run tests through PHPUnit.
+    symfony:
+        consoleApplicationLoader: tests/console-application.php

@@ -1,0 +1,25 @@
+name: Documentation
+
+on:
+    push:
+        branches: [main]
+    pull_request: ~
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    doctor-rst:
+        name: Lint docs (DOCtor-RST)
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4.2.2
+
+            - name: Run DOCtor-RST
+              uses: docker://oskarstark/doctor-rst:1.67.0
+              with:
+                  args: docs --short

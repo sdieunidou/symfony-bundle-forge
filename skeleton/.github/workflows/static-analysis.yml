@@ -1,0 +1,32 @@
+name: Static analysis
+
+on:
+    push:
+        branches: [main]
+    pull_request: ~
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    phpstan:
+        name: PHPStan
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4.2.2
+
+            - uses: shivammathur/setup-php@2.32.0
+              with:
+                  php-version: '8.4'
+                  coverage: none
+                  tools: composer:v2
+
+            - name: Install dependencies
+              uses: ramsey/composer-install@3.1.0
+
+            - name: Run PHPStan
+              run: vendor/bin/phpstan analyse --error-format=github --no-progress

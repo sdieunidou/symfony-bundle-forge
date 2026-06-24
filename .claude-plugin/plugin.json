@@ -1,0 +1,23 @@
+{
+  "name": "symfony-bundle-forge",
+  "version": "1.0.0",
+  "description": "Generate, audit and release state-of-the-art Symfony bundles. Encodes a 98-rule canonical rubric distilled from the 15 most-used community bundles (DoctrineBundle, api-platform, maker, EasyAdmin, Lexik JWT, scheb/2fa, Nelmio*, Knp*, Vich, Liip, JMS, Stof). Targets Symfony 6.4 LTS / 7.4 LTS / 8.x, PHP 8.2+.",
+  "author": {
+    "name": "Seb",
+    "email": "s.dieunidou@gmail.com"
+  },
+  "homepage": "https://github.com/symfony-bundle-forge/symfony-bundle-forge",
+  "keywords": [
+    "symfony",
+    "bundle",
+    "scaffold",
+    "generator",
+    "best-practices",
+    "audit",
+    "symfony8",
+    "php"
+  ],
+  "commands": "./commands",
+  "agents": "./agents",
+  "skills": "./skills"
+}

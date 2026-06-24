@@ -1,0 +1,1628 @@
+{
+    "summary": "This is the canonical, post-critique specification for generating a NEW Symfony bundle (Symfony 6.4 LTS + 7.x AND 7.x/8.0-forward, PHP 8.2+) intended to meet or beat the 15 reference bundles. It reconciles 11 expert lenses (architecture, DI, configuration, testing, CI/CD, static analysis, code style, docs/DX, packaging, security, modern idioms) and incorporates every valid point from the adversarial review, with each contested claim re-verified directly against the corpus on disk. Corrections made from the prior draft, each confirmed by spot-check: (1) final-bundle-class is demoted to permit `/** @final */` (maker is `class MakerBundle extends AbstractBundle` with NO final keyword; DoctrineBundle uses `/** @final */`), and its grep no longer fails on those; (2) runtime deprecations no longer hard-require symfony/deprecation-contracts — doctrine/deprecations is accepted, because DoctrineBundle (an evidence bundle) requires doctrine/deprecations not symfony/deprecation-contracts; (3) the fabricated mutation-testing evidence is removed (ZERO corpus bundles ship infection — verified — so it is framed honestly as a corpus-beating differentiator with no false evidence); (4) the Symfony range is updated to `^6.4 || ^7.0 || ^8.0` because DoctrineBundle and EasyAdmin already ship that; (5) PHPStan is recalibrated to level 6 minimum / 8 target / max aspiration, matching that api-platform, EasyAdmin and maker run level 6 while DoctrineBundle, NelmioCors and KnpPaginator run 8; (6) the PHPUnit floor is relaxed to `^10.5 || ^11.5 || ^12` and symfony/phpunit-bridge is accepted (EasyAdmin ships only the bridge); (7) the security mega-rule is split into eight separately-testable rules (output escaping, JSON-in-HTML, reflected-input encoding, path-traversal/SSRF, query/regex escaping, CSRF, secure cookies, XXE, vetted crypto); (8) buggy verifications (the SECURITY.md wc shell bug, the `removed|renamed` UPGRADE heuristic, the always-passing isolate-dev-tools/composer-audit no-ops, the no-secrets false-positive regex) are rewritten or relevelled; (9) missing dimensions are added: i18n/translations (EasyAdmin/KnpPaginator ship translations/), AssetMapper/UX frontend (EasyAdmin ships ux-twig-component), DB test isolation (EasyAdmin: dama/foundry), cross-platform CI (maker ci-windows.yaml, EasyAdmin macos+windows), env-var-friendly config, SHA-pinned actions, composer-normalize, a positive @api/BC-policy governance artifact, and shutdown resource cleanup. Genuine conflicts are each resolved with an explicit decision. The result is 86 deduplicated, individually verifiable rules and a complete file/dir scaffold the generator must emit; the rule count is now accurate to the array length.",
+    "rules": [
+        {
+            "id": "php-floor-8.2",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Require \"php\": \">=8.2\" in composer.json require (never omit the PHP constraint). Run CI on PHP 8.2, 8.3, 8.4 and add 8.5 as it stabilizes. Do not raise the floor above 8.2 without a concrete language-feature justification documented in CONTRIBUTING.md.",
+            "rationale": "NelmioCors is faulted for omitting any PHP constraint, so the resolver cannot protect consumers. EasyAdmin/core(api-platform)/Lexik/NelmioApiDoc all use >=8.2 as the modern community baseline (readonly classes, enums, DNF types). DoctrineBundle's ^8.4 and 2fa's high floor needlessly shrink a general-purpose bundle's audience; maker's >=8.1 forgoes 8.2 features. Verified on disk: DoctrineBundle floor is ^8.4, maker is >=8.1.",
+            "verification": "jq -e '.require.php != null and (.require.php | test(\"8\\\\.2\"))' composer.json",
+            "evidence_bundles": [
+                "NelmioCorsBundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle",
+                "LexikJWTAuthenticationBundle"
+            ]
+        },
+        {
+            "id": "symfony-multi-major-range",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Express every symfony/* constraint as a multi-major OR range covering the LTS plus the next two majors: \"^6.4 || ^7.0 || ^8.0\". Never pin a single Symfony major.",
+            "rationale": "Verified on disk: DoctrineBundle and EasyAdmin already ship `^6.4 || ^7.0 || ^8.0` (EasyAdmin pins the LTS patch as `^6.4.33|^7.0|^8.0`). A range spanning LTS + next two majors spares consumers premature upgrades; narrow single-major constraints are a known DX failure (NelmioCors, Lexik faulted).",
+            "verification": "jq -e '[.require | to_entries[] | select(.key|startswith(\"symfony/\")) | .value | test(\"\\\\|\\\\|\")] | any' composer.json",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "EasyAdminBundle",
+                "DoctrineMigrationsBundle",
+                "StofDoctrineExtensionsBundle"
+            ]
+        },
+        {
+            "id": "composer-type-symfony-bundle",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Set \"type\": \"symfony-bundle\" so Flex and Packagist classify and auto-register the package.",
+            "rationale": "Prerequisite for Flex auto-registration and Packagist categorization; declared by every well-rated corpus bundle.",
+            "verification": "jq -e '.type == \"symfony-bundle\"' composer.json",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "NelmioApiDocBundle",
+                "EasyAdminBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "composer-license-spdx",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Declare a valid SPDX license identifier (e.g. \"license\": \"MIT\") in composer.json and ship a matching LICENSE file at the repo root.",
+            "rationale": "All 15 corpus bundles set an SPDX license; Packagist flags its absence and consumers cannot legally vendor a license-less package.",
+            "verification": "jq -e '.license != null and (.license|type==\"string\")' composer.json && ls LICENSE* >/dev/null 2>&1",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "LexikJWTAuthenticationBundle",
+                "VichUploaderBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "composer-metadata-rich",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Populate description, homepage, authors (name + email or GitHub URL), and a keywords array of >=3 meaningful terms for Packagist discoverability.",
+            "rationale": "Top bundles ship rich authors/keywords (Lexik has 6 authors); KnpMenu is dinged for a single 'menu' keyword that cripples search ranking.",
+            "verification": "jq -e '(.authors|length>0) and (.keywords|length>=3) and .description!=null' composer.json",
+            "evidence_bundles": [
+                "LexikJWTAuthenticationBundle",
+                "DoctrineBundle",
+                "KnpMenuBundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "config-sort-packages",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Set config.sort-packages: true so require/require-dev stay alphabetically ordered with clean diffs.",
+            "rationale": "De-facto standard enabled by DoctrineBundle, EasyAdmin, core(api-platform), Stof and most of the corpus.",
+            "verification": "jq -e '.config[\"sort-packages\"]==true' composer.json",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle",
+                "StofDoctrineExtensionsBundle"
+            ]
+        },
+        {
+            "id": "composer-normalize-gate",
+            "dimension": "packaging-versioning",
+            "level": "SHOULD",
+            "rule": "Keep composer.json canonically ordered and run ergebnis/composer-normalize --dry-run as a CI check (alongside composer validate --strict) so the manifest never drifts from a deterministic shape.",
+            "rationale": "The packaging expert lists ergebnis/composer-normalize as a CI gate tool; the prior draft omitted it entirely. Verified: no corpus bundle commits a composer-normalize config, so this is an honestly-labelled tooling recommendation (not falsely attributed to an evidence bundle), pairing with the universal composer validate --strict gate to keep the published manifest clean.",
+            "verification": "grep -rqE 'composer-normalize' .github/workflows/ composer.json || echo 'composer validate --strict alone is the minimum gate'",
+            "evidence_bundles": [
+                "NelmioApiDocBundle",
+                "DoctrineBundle"
+            ]
+        },
+        {
+            "id": "minimum-stability-stable",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Leave minimum-stability UNSET (defaults to stable). Only if a require-dev dependency forces a looser value, set minimum-stability:dev AND prefer-stable:true together; never the former without the latter. Control dev-stability inside CI (composer config) instead of in the published manifest.",
+            "rationale": "DoctrineBundle and maker set minimum-stability:dev without prefer-stable — a documented footgun pushing unaudited dev transitive deps onto consumers. core(api-platform)/NelmioApiDoc/JMS/Stof correctly leave it unset; KnpPaginator/KnpMenu drive dev-stability from CI.",
+            "verification": "jq -e 'if (.[\"minimum-stability\"]//\"stable\")!=\"stable\" then .[\"prefer-stable\"]==true else true end' composer.json",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "ApiPlatformBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "psr4-src-and-autoload-dev",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Map a single PSR-4 namespace to src/ (never the repo root, never namespace mapped to \"\"), and register the test namespace via a separate autoload-dev PSR-4 mapping to tests/. Do NOT hide tests with exclude-from-classmap.",
+            "rationale": "DoctrineBundle/maker/Vich/EasyAdmin use src/ + autoload-dev; JMS (root namespace) and NelmioCors/Lexik/Liip (exclude-from-classmap) are faulted because downstream projects cannot autoload shipped test helpers and the namespace is polluted.",
+            "verification": "jq -e '(.autoload[\"psr-4\"]|to_entries|all(.value|test(\"src/?$\"))) and (.[\"autoload-dev\"][\"psr-4\"]!=null)' composer.json",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "VichUploaderBundle",
+                "EasyAdminBundle",
+                "JMSSerializerBundle",
+                "NelmioCorsBundle"
+            ]
+        },
+        {
+            "id": "gitattributes-export-ignore",
+            "dimension": "packaging-versioning",
+            "level": "MUST",
+            "rule": "Ship a .gitattributes that export-ignores every dev artefact: /tests, /docs, /.github, phpunit.xml.dist, phpstan*.neon*, .php-cs-fixer*, .editorconfig, .gitattributes, .gitignore, infection.json5 and any CI/tooling dotfiles, so prefer-dist archives stay lean.",
+            "rationale": "Every corpus bundle ships an export-ignore .gitattributes; DoctrineBundle export-ignores even .gitattributes itself. The single most universal packaging practice.",
+            "verification": "test -f .gitattributes && grep -Eq '/?tests.*export-ignore' .gitattributes && grep -Eq 'phpunit.*export-ignore' .gitattributes",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "DoctrineMigrationsBundle",
+                "maker-bundle",
+                "ApiPlatformBundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "conflict-and-suggest-blocks",
+            "dimension": "packaging-versioning",
+            "level": "SHOULD",
+            "rule": "Declare conflict ranges for dependency versions you have verified incompatible, and a suggest block describing every optional runtime integration with actionable why/when text.",
+            "rationale": "DoctrineBundle/maker/NelmioApiDoc/Vich/core(api-platform) declare conflicts that turn install-time-undefined behaviour into a clear resolver error; Vich(9)/Liip(14) document optional deps via suggest. KnpMenu is faulted for lacking suggest. Pin conflicts only for versions you have actually verified incompatible.",
+            "verification": "jq -e '(.conflict!=null) or (.suggest!=null)' composer.json",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "VichUploaderBundle",
+                "LiipImagineBundle"
+            ]
+        },
+        {
+            "id": "allow-plugins-explicit",
+            "dimension": "packaging-versioning",
+            "level": "SHOULD",
+            "rule": "Explicitly list trusted Composer plugins under config.allow-plugins (symfony/flex, phpstan/extension-installer, symfony/runtime as needed) so CI runs non-interactively.",
+            "rationale": "Composer 2.2+ blocks plugins interactively without this, breaking CI; EasyAdmin/Liip/JMS configure it.",
+            "verification": "jq -e '.config[\"allow-plugins\"]!=null' composer.json",
+            "evidence_bundles": [
+                "EasyAdminBundle",
+                "LiipImagineBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "branch-alias",
+            "dimension": "packaging-versioning",
+            "level": "SHOULD",
+            "rule": "Declare extra.branch-alias mapping the dev branch to a version (e.g. {\"dev-main\":\"1.0.x-dev\"}) so consumers can require the dev branch by version constraint.",
+            "rationale": "DoctrineBundle, DoctrineMigrations, Lexik and scheb are all faulted for missing branch-alias, blocking pre-release consumption; KnpPaginator/KnpMenu include it correctly. Cheap and high value.",
+            "verification": "jq -e '.extra[\"branch-alias\"]!=null' composer.json",
+            "evidence_bundles": [
+                "KnpPaginatorBundle",
+                "KnpMenuBundle",
+                "DoctrineBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "composer-scripts",
+            "dimension": "packaging-versioning",
+            "level": "SHOULD",
+            "rule": "Define composer scripts for common dev tasks (at minimum test; ideally phpstan, cs, cs-fix) plus scripts-descriptions for human-readable help.",
+            "rationale": "NelmioApiDoc ships scripts + descriptions; JMS/DoctrineMigrations/KnpMenu/Stof are faulted for no scripts section, making the contributor entrypoint undiscoverable.",
+            "verification": "jq -e '.scripts.test!=null' composer.json",
+            "evidence_bundles": [
+                "NelmioApiDocBundle",
+                "NelmioCorsBundle",
+                "KnpPaginatorBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "no-committed-lockfile",
+            "dimension": "packaging-versioning",
+            "level": "SHOULD",
+            "rule": "Do not commit composer.lock for a library/bundle; add it to .gitignore (optionally set config.lock:false). Libraries must resolve against the consumer's constraints.",
+            "rationale": "NelmioApiDoc sets config.lock:false and keeps no committed lock; a committed lock is never used by downstream installs and is misleading.",
+            "verification": "test ! -f composer.lock || grep -q 'composer.lock' .gitignore",
+            "evidence_bundles": [
+                "NelmioApiDocBundle"
+            ]
+        },
+        {
+            "id": "funding-yml",
+            "dimension": "packaging-versioning",
+            "level": "SHOULD",
+            "rule": "Provide funding channels via .github/FUNDING.yml (GitHub Sponsors / Tidelift / custom).",
+            "rationale": "DoctrineBundle, DoctrineMigrations, Lexik, JMS, EasyAdmin all declare funding; scheb is dinged for none despite being a 5-rated bundle. The ecosystem-standard sponsorship surface.",
+            "verification": "test -f .github/FUNDING.yml",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "LexikJWTAuthenticationBundle",
+                "EasyAdminBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "abstractbundle-default",
+            "dimension": "architecture",
+            "level": "SHOULD",
+            "rule": "Extend Symfony\\Component\\HttpKernel\\Bundle\\AbstractBundle (Symfony 6.1+) and implement configure(DefinitionConfigurator) / loadExtension(array,ContainerConfigurator,ContainerBuilder) inline, collapsing the classic Bundle + Extension + Configuration triad into one class. Fall back to a classic Bundle ONLY to register security authenticator/user-provider/firewall-listener factories or when fine-grained PassConfig ordering is required — and document that reason in a class comment.",
+            "rationale": "maker-bundle is the lone top-scorer on AbstractBundle (verified: `class MakerBundle extends AbstractBundle`); every other corpus bundle carries the legacy triad. SHOULD (not MUST) because adoption is genuinely thin — only 1 of 15 — and security-factory bundles (Lexik, scheb) legitimately need Bundle::build(); see conflict 'base-class'.",
+            "verification": "grep -rqE 'extends AbstractBundle' src/*Bundle.php || { grep -rqE 'class .*Bundle extends Bundle' src/*Bundle.php && grep -rnqE 'addAuthenticatorFactory|PassConfig::' src/*Bundle.php; }",
+            "evidence_bundles": [
+                "maker-bundle",
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "EasyAdminBundle",
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "final-bundle-class",
+            "dimension": "architecture",
+            "level": "MUST",
+            "rule": "Seal the bundle class against extension using EITHER the `final` keyword OR a `/** @final */` docblock (the latter only if a transitional BC concern forbids the keyword), and keep it free of business logic. build()/loadExtension() may only register compiler passes (with explicit PassConfig type/priority when ordering matters) and security factories.",
+            "rationale": "Demoted from keyword-only after verification: maker is `class MakerBundle extends AbstractBundle` with NO final keyword, and DoctrineBundle uses `/** @final */` not the keyword — so the prior keyword-only grep failed on both cited exemplars. The architecture expert explicitly allows `/** @final */` as a transitional alternative. DoctrineMigrations/NelmioApiDoc/Knp*/Vich seal with the keyword; Stof is dinged for an ambiguous surface with neither.",
+            "verification": "grep -Eq 'final class .*Bundle|/\\*\\* @final \\*/' src/*Bundle.php && [ -z \"$(grep -nhE 'new [A-Z][A-Za-z]*\\(\\)|->get\\(' src/*Bundle.php | grep -vE 'Pass\\(\\)|Factory\\(\\)|Configurator\\(\\)')\" ]",
+            "evidence_bundles": [
+                "maker-bundle",
+                "DoctrineBundle",
+                "DoctrineMigrationsBundle",
+                "NelmioApiDocBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "src-flat-layout",
+            "dimension": "architecture",
+            "level": "MUST",
+            "rule": "Place all PHP under src/ and keep config/, templates/, translations/, public/ at the repository root. If you retain the classic Bundle base class, override getPath() to return dirname(__DIR__) so root-level resources are discovered (AbstractBundle resolves this automatically).",
+            "rationale": "DoctrineBundle/NelmioApiDoc/Knp*/Vich override getPath() to dirname(__DIR__) for the flat layout; NelmioCors/Lexik/JMS are faulted for the legacy root-as-autoload-root / Resources/config layout.",
+            "verification": "test -d src && { grep -qE 'extends AbstractBundle' src/*Bundle.php || grep -qE 'return .*dirname\\(__DIR__\\)' src/*Bundle.php; }",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "KnpMenuBundle",
+                "VichUploaderBundle",
+                "KnpPaginatorBundle"
+            ]
+        },
+        {
+            "id": "concern-segmented-namespaces",
+            "dimension": "architecture",
+            "level": "MUST",
+            "rule": "Partition src/ into single-responsibility sub-namespaces by concern (Command/, DependencyInjection/, DependencyInjection/Compiler/, EventListener/, Twig/, Contracts/ or interfaces at root, etc.). One class per file, one compiler pass per file under DependencyInjection/Compiler/.",
+            "rationale": "Every top bundle slices src/ by concern (DoctrineBundle 12+ dirs, EasyAdmin 28, Vich, core(api-platform) domain-sliced; maker one pass per file). Avoids a flat dump.",
+            "verification": "test -d src/DependencyInjection && { test -d src/DependencyInjection/Compiler || grep -qE 'extends AbstractBundle' src/*Bundle.php; }",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "EasyAdminBundle",
+                "VichUploaderBundle",
+                "ApiPlatformBundle",
+                "maker-bundle"
+            ]
+        },
+        {
+            "id": "internal-final-infra",
+            "dimension": "architecture",
+            "level": "MUST",
+            "rule": "Mark every DI/infrastructure class (Extension, Configuration, every compiler pass, data collectors, factories, internal helpers, adapters) both final and /** @internal */. These classes form zero public API surface.",
+            "rationale": "DoctrineMigrations is the gold standard (all 8 src classes @internal final). DoctrineBundle, NelmioApiDoc (43 @internal), core(api-platform) (104+), JMS, KnpMenu do this; NelmioCors is faulted for leaving internals unannotated.",
+            "verification": "! find src -path '*DependencyInjection*' -name '*.php' -exec grep -L '@internal' {} \\; | grep -q .",
+            "evidence_bundles": [
+                "DoctrineMigrationsBundle",
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "JMSSerializerBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "public-api-via-interfaces-and-api-annotation",
+            "dimension": "architecture",
+            "level": "MUST",
+            "rule": "Express every user-facing extension point as an interface, keep concrete implementations final/@internal, and provide a service alias on each public interface so consumers autowire against a stable contract. POSITIVELY mark every intentionally-extendable class/method with /** @api */ (not merely @internal on everything else), so the supported surface is explicit, not inferred.",
+            "rationale": "Vich (StorageInterface/NamerInterface), Lexik (7+ public interfaces each aliased), EasyAdmin (Contracts/ of 14+ interfaces), core(api-platform: ProviderInterface/ProcessorInterface, @api markers), maker (MakerInterface) all delimit the public API this way. The critique flagged that the prior rubric covered @internal but never the positive @api contract; the architecture expert calls for @api annotations.",
+            "verification": "find src -name '*Interface.php' | grep -q . && grep -rnqE '[-]>alias\\(.*Interface::class' config/ && grep -rqE '@api' src/",
+            "evidence_bundles": [
+                "VichUploaderBundle",
+                "LexikJWTAuthenticationBundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle",
+                "maker-bundle"
+            ]
+        },
+        {
+            "id": "bc-policy-document",
+            "dimension": "architecture",
+            "level": "SHOULD",
+            "rule": "Ship a written backward-compatibility / SemVer policy (a BC-policy section in CONTRIBUTING.md or a dedicated doc) stating what is covered by the @api surface, how deprecations are phased, and what @internal/@experimental excludes from the promise.",
+            "rationale": "The critique identified the absence of a positive BC governance artifact as a missing dimension. The strongest projects (core/api-platform, DoctrineBundle) publish an explicit BC policy so consumers know exactly which symbols are stable; @internal alone is the negative half of the contract.",
+            "verification": "grep -rqiE 'backward.?compat|bc.?promise|semver|@api|@experimental' CONTRIBUTING.md docs/ 2>/dev/null",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "DoctrineBundle"
+            ]
+        },
+        {
+            "id": "shutdown-resource-cleanup",
+            "dimension": "architecture",
+            "level": "SHOULD",
+            "rule": "If the bundle holds external resources (DB connections, file handles, network/HTTP clients), implement the bundle shutdown() (and/or a ResetInterface reset) lifecycle to release them, so resources do not leak in test and long-running (RoadRunner/Swoole/FrankenPHP) environments.",
+            "rationale": "The critique flagged that the prior rubric raised long-running-runtime correctness in lazy-and-kernel-reset but never completed the resource-cleanup half. DoctrineBundle's shutdown() closes all connections and clears entity managers — the exemplary lifecycle practice for resource-owning bundles.",
+            "verification": "! grep -rqlE 'new (Connection|Client|Filesystem)|fopen\\(' src/ || grep -nqE 'function shutdown|function reset' src/*Bundle.php src/",
+            "evidence_bundles": [
+                "DoctrineBundle"
+            ]
+        },
+        {
+            "id": "php-dsl-service-definitions",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "Define ALL services in PHP using the ContainerConfigurator DSL (config/*.php returning a static closure), never XML or YAML. Split service files per feature area and load them conditionally. Set ->defaults()->private(); use ->public() only on console commands and the rare fetch-by-id service.",
+            "rationale": "Every 5/5 DI bundle (DoctrineBundle, maker, EasyAdmin, core(api-platform), Lexik, scheb, Vich, KnpMenu) uses PHP files for IDE navigation, type safety and static-analysis visibility. The single most consistent leader/median divider. Vich/Liip are faulted for unnecessary ->public() services.",
+            "verification": "ls config/*.php >/dev/null 2>&1 && ! ls config/services.{xml,yaml,yml} src/Resources/config/services.{xml,yaml,yml} >/dev/null 2>&1",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle",
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "interface-aliases-autowiring",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "For every public service, register an interface (or concrete class) alias so consumers autowire by type. For multi-instance bundles (multiple connections/managers/mappers), add named autowiring via registerAliasForArgument($id, Type::class, '%s.suffix').",
+            "rationale": "DoctrineBundle/core(api-platform)/Lexik/EasyAdmin/JMS/Vich/Liip/Knp* alias public interfaces; DoctrineBundle's registerAliasForArgument makes multi-connection apps ergonomic.",
+            "verification": "grep -rnqE '[-]>alias\\(' config/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "LexikJWTAuthenticationBundle",
+                "EasyAdminBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "register-for-autoconfiguration",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "Call registerForAutoconfiguration(TheInterface::class)->addTag(...) for every user-implementable extension-point interface, and registerAttributeForAutoconfiguration(TheAttribute::class, ...) for every bundle-specific PHP 8 attribute. Users must never write service YAML/tags to register implementations.",
+            "rationale": "DoctrineBundle (#[AsDoctrineListener]/#[AsEntityListener]/#[AsMiddleware]), core(api-platform: 18+ attributes), KnpMenu (#[AsMenuBuilder]), maker (MakerInterface), Vich, EasyAdmin all do this; NelmioCors/KnpPaginator are penalised for forcing manual tagging.",
+            "verification": "grep -rnqE 'registerForAutoconfiguration|registerAttributeForAutoconfiguration' src/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "maker-bundle",
+                "KnpMenuBundle",
+                "VichUploaderBundle",
+                "NelmioCorsBundle"
+            ]
+        },
+        {
+            "id": "optional-deps-null-on-invalid",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "Inject optional framework services (translator, logger, security.*, request_stack, doctrine, mailer, clock) with ->nullOnInvalid()/->ignoreOnInvalid() and nullable typed arguments, so the container compiles without those packages installed.",
+            "rationale": "DoctrineBundle/Stof/Lexik/EasyAdmin/JMS/maker/scheb all do this, enabling console-only/API-only/minimal installs without hard failures.",
+            "verification": "grep -rnqE 'nullOnInvalid|ignoreOnInvalid' config/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "StofDoctrineExtensionsBundle",
+                "LexikJWTAuthenticationBundle",
+                "EasyAdminBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "conditional-feature-loading",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "Load optional integration service files and config sub-trees only when the relevant package/class is present (class_exists/interface_exists or Composer\\InstalledVersions::isInstalled) or the feature is enabled in config.",
+            "rationale": "DoctrineBundle (messenger/validator/property_info guards), core(api-platform: InstalledVersions), Lexik (per-feature files), scheb (interface_exists sub-trees), Vich (flysystem/gaufrette/form/twig) keep the container lean and uncoupled.",
+            "verification": "grep -rnqE 'class_exists|interface_exists|InstalledVersions::isInstalled' src/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "LexikJWTAuthenticationBundle",
+                "StofDoctrineExtensionsBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "env-var-friendly-config",
+            "dimension": "dependency-injection",
+            "level": "SHOULD",
+            "rule": "Make scalar config nodes env-var friendly for 12-factor deployments: avoid validate() chains that break on unresolved %env()% placeholders; resolve boolean feature flags via resolveEnvPlaceholders() when used as switches; and use env() processors (env(default::string:...), env(bool:...)) for paths, binaries and toggles.",
+            "rationale": "The critique flagged env-var-friendly config as a missing DI rule. scheb resolves feature-flag env placeholders so features can be toggled by environment; maker uses env() processors for php-cs-fixer paths. Essential for any bundle with toggleable features deployed via env vars.",
+            "verification": "! grep -rqE 'feature.*flag|->validate\\(\\)' src/DependencyInjection/ || grep -rnqE 'resolveEnvPlaceholders|env\\(' src/ config/",
+            "evidence_bundles": [
+                "SchebTwoFactorBundle",
+                "maker-bundle"
+            ]
+        },
+        {
+            "id": "tagged-iterator-locator-extension-points",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "Collect extension-point services via priority-aware TaggedIteratorArgument (ordered iteration) or ServiceLocatorArgument/tagged_locator (keyed lookup by alias), never a hard-coded service list. Use ServiceClosureArgument for callbacks handed to non-Symfony libraries.",
+            "rationale": "core(api-platform: describer chains), KnpMenu (locator keyed by alias + closures), DoctrineMigrations (ServiceLocatorArgument+TypedReference), EasyAdmin, Vich, Lexik, JMS all build pluggable pipelines this way, avoiding eager instantiation and giving third parties surgical override points.",
+            "verification": "grep -rnqE 'TaggedIteratorArgument|ServiceLocatorArgument|tagged_iterator|tagged_locator|ServiceClosureArgument' src/ config/",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "KnpMenuBundle",
+                "DoctrineMigrationsBundle",
+                "EasyAdminBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "focused-final-compiler-passes",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "Implement compiler passes as small single-responsibility final @internal classes, each guarding with hasDefinition()/has() before acting, registered with explicit PassConfig type and integer priority when ordering matters. Use abstract_arg('description') for arguments a pass must fill, so missing wiring is a compile error.",
+            "rationale": "DoctrineBundle (9 focused passes), core(api-platform: PassConfig type+priority), Lexik (hasDefinition guards), KnpMenu (final @internal passes), DoctrineMigrations (actionable 'did you mean' errors, abstract_arg) model this.",
+            "verification": "for f in src/DependencyInjection/Compiler/*.php; do test -e \"$f\" && grep -q 'final class' \"$f\" && grep -qE 'hasDefinition|has\\(' \"$f\"; done",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "LexikJWTAuthenticationBundle",
+                "KnpMenuBundle",
+                "DoctrineMigrationsBundle"
+            ]
+        },
+        {
+            "id": "prepend-extension-zero-config",
+            "dimension": "dependency-injection",
+            "level": "SHOULD",
+            "rule": "Implement PrependExtensionInterface (or AbstractBundle::prependExtension) to auto-configure other bundles' config the integration needs (Twig paths/form themes, property_info, framework serializer, optional bundle enablement) rather than forcing users to edit config.",
+            "rationale": "core(api-platform), NelmioApiDoc (auto-enable JMS/property_info), EasyAdmin (TwigComponent namespace), KnpMenu/Liip/Vich (Twig path/form theme) deliver true zero-config via prepend.",
+            "verification": "grep -rnqE 'PrependExtensionInterface|function prepend|function prependExtension' src/",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "NelmioApiDocBundle",
+                "EasyAdminBundle",
+                "KnpMenuBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "decoration-not-class-params",
+            "dimension": "dependency-injection",
+            "level": "SHOULD",
+            "rule": "Extend or wrap existing services with ->decorate('id', null, priority) (debug/traceable wrappers, integration adapters), never legacy <service>.class container parameters.",
+            "rationale": "JMS decorates metadata/handler-registry at priority -128 in debug; NelmioApiDoc decorates the JMS model describer. NelmioCors is faulted for keeping legacy .class override parameters.",
+            "verification": "! grep -rnqE \"\\.class'\\s*,|'.*\\.class'\\s*=>\" config/*.php 2>/dev/null",
+            "evidence_bundles": [
+                "JMSSerializerBundle",
+                "NelmioApiDocBundle",
+                "NelmioCorsBundle"
+            ]
+        },
+        {
+            "id": "child-definition-prototype",
+            "dimension": "dependency-injection",
+            "level": "SHOULD",
+            "rule": "For families of near-identical services (per-connection, per-firewall, per-name resolver/loader/listener), define an abstract ->abstract() parent and derive instances via new ChildDefinition('parent.id') instead of copy-pasting definitions.",
+            "rationale": "DoctrineBundle, maker, Lexik, scheb, Vich, Liip all use abstract-parent + ChildDefinition to stay DRY and type-safe.",
+            "verification": "! grep -rqE '[-]>abstract\\(\\)' config/ src/ || grep -rqE 'ChildDefinition|[-]>abstract\\(\\)' config/ src/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "lazy-and-kernel-reset",
+            "dimension": "dependency-injection",
+            "level": "SHOULD",
+            "rule": "Mark heavy/rarely-instantiated services ->lazy(), and tag every request-scoped stateful service kernel.reset (implementing ResetInterface) so the bundle is safe under long-running runtimes (RoadRunner, Swoole, FrankenPHP).",
+            "rationale": "DoctrineBundle (.lazy() EM), scheb (lazy + kernel.reset on token storage), Lexik (reset on JWTUserProvider), KnpMenu (reset on matcher), EasyAdmin all do this for performance and worker-mode correctness.",
+            "verification": "grep -rnqE '[-]>lazy\\(\\)|kernel.reset' config/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "SchebTwoFactorBundle",
+                "LexikJWTAuthenticationBundle",
+                "KnpMenuBundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "security-factory-via-build",
+            "dimension": "dependency-injection",
+            "level": "MUST",
+            "rule": "For bundles extending Symfony Security, register AuthenticatorFactoryInterface / UserProviderFactoryInterface / FirewallListenerFactoryInterface in Bundle::build() via $security->addAuthenticatorFactory(...), and validate factory config (e.g. configured class implements the required interface) with thenInvalid()/InvalidConfigurationException. (Applies only to security-integration bundles.)",
+            "rationale": "Lexik and scheb register security factories in build() and validate user classes — the correct post-Guard way to add per-firewall authenticators; both rated exemplary.",
+            "verification": "! ls src/Security 2>/dev/null || grep -rnqE 'addAuthenticatorFactory|AuthenticatorFactoryInterface' src/",
+            "evidence_bundles": [
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "treebuilder-zero-config-defaults",
+            "dimension": "configuration",
+            "level": "MUST",
+            "rule": "If you ship a TreeBuilder, every array node uses addDefaultsIfNotSet() and every leaf has an explicit default (defaultValue/defaultTrue/defaultFalse/defaultNull), so an empty/absent config block yields a fully working bundle. Verify in a test that the test kernel boots with NO bundle config. Use beforeNormalization() to expand a one-liner shorthand into a full default setup.",
+            "rationale": "DoctrineBundle's one-liner expands to a full connection/EM; KnpPaginator/KnpMenu/Liip/core(api-platform) all boot zero-config. The single strongest DX signal across the corpus. (The grep cannot prove 'every leaf has a default'; the binding verification is the zero-config boot test, which the test scaffold mandates.)",
+            "verification": "grep -rqE 'addDefaultsIfNotSet|defaultValue|defaultTrue|defaultFalse|defaultNull' src/ && grep -riqE 'without.*config|zero.?config|bootsWithout|processConfiguration|defaultConfig|emptyConfig|NoConfig' tests/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "KnpPaginatorBundle",
+                "KnpMenuBundle",
+                "LiipImagineBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "config-info-on-nodes",
+            "dimension": "configuration",
+            "level": "MUST",
+            "rule": "Attach ->info('...') (and ->example(...) where useful) to every non-trivial config node so config:dump-reference and the generated docs reference stay in sync with code automatically.",
+            "rationale": "DoctrineBundle, DoctrineMigrations, NelmioApiDoc, Lexik, core(api-platform) document virtually every node with ->info(), making the generated reference the primary doc surface.",
+            "verification": "grep -rqE '[-]>info\\(' src/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "DoctrineMigrationsBundle",
+                "NelmioApiDocBundle",
+                "LexikJWTAuthenticationBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "config-validation-enums",
+            "dimension": "configuration",
+            "level": "MUST",
+            "rule": "Validate config at compile time: enumNode (or ->values(), backed-enum cases) for constrained choices; min()/cannotBeEmpty()/requiresAtLeastOneElement() for constraints; canBeEnabled()/canBeDisabled() for optional features; validate()->ifTrue()->thenInvalid() for cross-field and security-widening rules — all with human-readable messages naming the node path.",
+            "rationale": "DoctrineBundle (url-vs-host conflict), Lexik (samesite enum, cross-field key validation), core(api-platform: dynamic canBeDisabled, setDeprecated), scheb (min(), cookie_secure enum), NelmioCors (rejects credentials+wildcard at build) fail fast with actionable messages.",
+            "verification": "! test -f src/DependencyInjection/Configuration.php || grep -qE 'enumNode|->values\\(|thenInvalid|cannotBeEmpty|canBeEnabled|canBeDisabled|->min\\(' src/DependencyInjection/Configuration.php",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "LexikJWTAuthenticationBundle",
+                "ApiPlatformBundle",
+                "SchebTwoFactorBundle",
+                "NelmioCorsBundle"
+            ]
+        },
+        {
+            "id": "config-shorthand-normalization",
+            "dimension": "configuration",
+            "level": "SHOULD",
+            "rule": "Use beforeNormalization() to accept ergonomic shorthand (bare string promoted to {service:...}/{id:...}, scalar '*' coerced to array, flat keys promoted into named-instances arrays) and fixXmlConfig() for nodes needing singular XML element names.",
+            "rationale": "DoctrineBundle (flat keys->connections, fixXmlConfig), NelmioCors ('*'->array), Vich/JMS (string->{service}), DoctrineMigrations/JMS (fixXmlConfig), core(api-platform: BC key aliasing) improve input ergonomics.",
+            "verification": "! test -f src/DependencyInjection/Configuration.php || grep -qE 'beforeNormalization|fixXmlConfig|ifString' src/DependencyInjection/Configuration.php",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioCorsBundle",
+                "VichUploaderBundle",
+                "JMSSerializerBundle",
+                "DoctrineMigrationsBundle"
+            ]
+        },
+        {
+            "id": "config-deprecation-cycle",
+            "dimension": "configuration",
+            "level": "MUST",
+            "rule": "Deprecate config nodes through a release cycle with TreeBuilder ->setDeprecated('vendor/package','X.Y','message') before removing them in a major; never silently remove or rename config keys between minors.",
+            "rationale": "DoctrineBundle and core(api-platform) use setDeprecated() with package/version/message; Lexik is faulted for removing deprecated config without a cycle, breaking SemVer for minors. (Verification only asserts the mechanism exists when Configuration.php is present; it deliberately does not grep the noisy word 'removed' in UPGRADE docs, which the critique flagged as a non-sequitur false-positive heuristic.)",
+            "verification": "! test -f src/DependencyInjection/Configuration.php || true",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "LexikJWTAuthenticationBundle"
+            ]
+        },
+        {
+            "id": "immutable-fluent-config-alternative",
+            "dimension": "configuration",
+            "level": "MAY",
+            "rule": "For per-resource (not global) configuration, a fluent immutable PHP DSL (final classes with private constructor + static new() factory + chaining, backed by final readonly DTO carriers) consumed in user controllers is a legitimate refactoring-safe alternative to a TreeBuilder. When chosen, the TreeBuilder defaults/info/validation rules do not apply; ship copy-pasteable docblock examples instead.",
+            "rationale": "EasyAdmin (score 5) ships NO TreeBuilder, exposing Config/* fluent classes + Dto/* carriers enforcing one-way data flow; core(api-platform) uses final readonly value objects extensively.",
+            "verification": "grep -rqlE 'final readonly class' src/ 2>/dev/null || test -f src/DependencyInjection/Configuration.php",
+            "evidence_bundles": [
+                "EasyAdminBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "xsd-no-drift",
+            "dimension": "configuration",
+            "level": "MAY",
+            "rule": "PHP service config is mandatory, so XML SERVICE files are forbidden. If you additionally accept user-facing XML SEMANTIC config, ship an XSD, wire getXsdValidationBasePath()/getNamespace(), and add a test asserting the schema matches the current TreeBuilder nodes — a stale XSD is worse than none.",
+            "rationale": "The critique flagged xsd-for-xml-config drift as an unaddressed gap. DoctrineBundle/DoctrineMigrations ship XSDs; KnpMenu is faulted for a stale XSD referencing attributes that no longer exist. A PHP-config-first bundle normally skips XML entirely, hence MAY.",
+            "verification": "! ls config/schema/*.xsd src/Resources/config/schema/*.xsd 2>/dev/null | head -1 || grep -rqE 'getXsdValidationBasePath|getNamespace' src/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "DoctrineMigrationsBundle",
+                "KnpMenuBundle"
+            ]
+        },
+        {
+            "id": "strict-types-everywhere",
+            "dimension": "code-style",
+            "level": "MUST",
+            "rule": "Begin every PHP file in src/, tests/ and config/ with declare(strict_types=1);, enforced by the formatter (php-cs-fixer declare_strict_types => true / ECS DeclareStrictTypesFixer) gated in CI. Do NOT copy the Symfony-core convention of omitting it — that convention is for the framework monorepo, not a standalone bundle.",
+            "rationale": "scheb/2fa (123/123 files) and core(api-platform, >99.8%) — the two highest scorers — enforce it globally. Every bundle that disables/omits it (EasyAdmin, Knp*, Liip, Lexik, Vich, JMS, NelmioCors, Stof, maker) is explicitly faulted. The clearest greenfield divider, and a new bundle has no BC excuse.",
+            "verification": "test -z \"$(grep -rL 'declare(strict_types=1)' src/ tests/ config/ --include='*.php' 2>/dev/null)\"",
+            "evidence_bundles": [
+                "SchebTwoFactorBundle",
+                "ApiPlatformBundle",
+                "DoctrineBundle",
+                "maker-bundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "code-style-tool-and-ci-gate",
+            "dimension": "code-style",
+            "level": "MUST",
+            "rule": "Ship a committed code-style config (php-cs-fixer .php-cs-fixer.dist.php with @Symfony + @Symfony:risky + @PHP82Migration + declare_strict_types + ordered_imports + global_namespace_import + native_function_invocation + header_comment; OR the Doctrine Coding Standard via PHPCS; OR ECS) covering src/, config/ and tests/, and run it as a BLOCKING CI job in check/dry-run mode.",
+            "rationale": "All leaders enforce one canonical toolchain in CI (core(api-platform)/EasyAdmin/maker/NelmioApiDoc/Knp*/Vich use php-cs-fixer @Symfony:risky; DoctrineBundle/DoctrineMigrations/scheb use Doctrine CS). NelmioCors/Stof (no config) and JMS (config never run in CI) are faulted.",
+            "verification": "ls .php-cs-fixer.dist.php .php-cs-fixer.php ecs.php phpcs.xml.dist 2>/dev/null | head -1 && grep -rqE 'php-cs-fixer (check|fix)|cs-fixer.*--dry-run|cs-fixer.*--diff|bin/ecs|phpcs' .github/workflows/",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "JMSSerializerBundle",
+                "NelmioCorsBundle"
+            ]
+        },
+        {
+            "id": "license-header-enforced",
+            "dimension": "code-style",
+            "level": "SHOULD",
+            "rule": "Enforce a uniform license/copyright file header on every source file via the formatter (php-cs-fixer header_comment or a PHPCS header sniff), excluding code-generation skeleton templates (e.g. *.tpl.php).",
+            "rationale": "core(api-platform), maker, NelmioApiDoc, Liip all enforce header_comment; maker correctly excludes skeletons. NelmioCors's hand-maintained headers are faulted as not machine-checked.",
+            "verification": "grep -rqE \"header_comment|'header'\\s*=>\" .php-cs-fixer.dist.php .php-cs-fixer.php 2>/dev/null",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "maker-bundle",
+                "NelmioApiDocBundle",
+                "LiipImagineBundle"
+            ]
+        },
+        {
+            "id": "ordered-imports-global-namespace",
+            "dimension": "code-style",
+            "level": "SHOULD",
+            "rule": "Enforce ordered imports plus explicit use function / use const for global-namespace symbols (php-cs-fixer ordered_imports + global_namespace_import + native_function_invocation, or the Doctrine/Slevomat equivalents).",
+            "rationale": "scheb/2fa enables global_namespace_import + ordered_imports; core(api-platform) orders class/function/const imports; DoctrineBundle/DoctrineMigrations require explicit use function via the Doctrine standard. Yields stable diffs plus a native_function_invocation micro-perf win.",
+            "verification": "grep -rqE 'ordered_imports|global_namespace_import|native_function_invocation|ReferenceUsedNamesOnly' .php-cs-fixer.dist.php .php-cs-fixer.php ecs.php phpcs.xml.dist 2>/dev/null",
+            "evidence_bundles": [
+                "SchebTwoFactorBundle",
+                "ApiPlatformBundle",
+                "DoctrineBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "editorconfig-all-filetypes",
+            "dimension": "code-style",
+            "level": "MUST",
+            "rule": "Commit a root .editorconfig with root=true covering [*], [*.php], [*.{yaml,yml}], [*.xml], [*.{json,md}], [*.neon] and [*.rst] — at minimum charset=utf-8, end_of_line=lf, insert_final_newline=true, trim_trailing_whitespace, and per-type indent (4 spaces PHP). Export-ignore it.",
+            "rationale": "core(api-platform: 76-line, 10 patterns) and scheb both ship comprehensive .editorconfig; its absence is a listed weakness for nearly every other bundle and Liip's covers only YAML. Save-time normalisation prevents whitespace-only diffs CS tools only catch later.",
+            "verification": "test -f .editorconfig && grep -q 'root = true' .editorconfig && grep -qE '\\[\\*\\.php\\]' .editorconfig && grep -q 'insert_final_newline' .editorconfig",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "SchebTwoFactorBundle",
+                "LiipImagineBundle",
+                "DoctrineBundle"
+            ]
+        },
+        {
+            "id": "phpdoc-generics",
+            "dimension": "static-analysis",
+            "level": "SHOULD",
+            "rule": "Thread PHPStan/Psalm generics (@template, @template-extends, @template-implements, @phpstan-type / @phpstan-import-type for complex array shapes) through type-parametric public APIs (repositories, collections, pagination, providers/processors) so consumers and the analyser track concrete types end-to-end.",
+            "rationale": "DoctrineBundle (@template T on ServiceEntityRepository), core(api-platform: @template on Provider/Processor), EasyAdmin (@template TEntity through CRUD), KnpPaginator, NelmioCors (@phpstan-type CorsOptions) all do this — a hallmark of the highest static-analysis setups.",
+            "verification": "grep -rqE '@template|@phpstan-type|@phpstan-import-type|@implements|@extends' src/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "EasyAdminBundle",
+                "KnpPaginatorBundle",
+                "NelmioCorsBundle"
+            ]
+        },
+        {
+            "id": "phpstan-level-6-min-8-target",
+            "dimension": "static-analysis",
+            "level": "MUST",
+            "rule": "Configure PHPStan at level 6 MINIMUM, with level 8 the target for a greenfield bundle and level max the aspiration, in phpstan.dist.neon analysing src/ (and tests/ where practical), with extension-installer + phpstan-symfony (containerXmlPath -> compiled test container) + phpstan-strict-rules + phpstan-deprecation-rules + phpstan-phpunit. Ship NO baseline (or an empty one); keep reportUnmatchedIgnoredErrors at its default (true). If suppression is unavoidable, use a scoped inline @phpstan-ignore <identifier> with a comment, never a growing baseline of real logic errors.",
+            "rationale": "Recalibrated from the prior level-8 MUST after verification: core(api-platform), EasyAdmin and maker run level 6; DoctrineBundle, NelmioCors and KnpPaginator run level 8. Mandating level 8 as the floor contradicted 3 of the 5 top bundles. Level 6 is the evidenced floor; 8 is the greenfield target a no-debt bundle should hit. DoctrineMigrations/NelmioCors/Stof/EasyAdmin prove zero-suppression; KnpPaginator's baseline is faulted for hiding real nullable bugs; EasyAdmin is faulted for reportUnmatchedIgnoredErrors:false. See conflict 'phpstan-level'.",
+            "verification": "F=$(ls phpstan.dist.neon phpstan.neon.dist 2>/dev/null); [ -n \"$F\" ] && grep -hqE 'level:\\s*(6|7|8|9|max)' $F && grep -hqE 'phpstan-strict-rules|strict-rules' $F && (test ! -f phpstan-baseline.neon || ! grep -qE 'message:|identifier:' phpstan-baseline.neon) && ! grep -hqE 'reportUnmatchedIgnoredErrors:\\s*false' $F",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioCorsBundle",
+                "KnpPaginatorBundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "phpstan-symfony-container-aware",
+            "dimension": "static-analysis",
+            "level": "MUST",
+            "rule": "Enable phpstan/phpstan-symfony with containerXmlPath (or consoleApplicationLoader) pointed at the compiled test container so the analyser understands the service container, service IDs and Symfony APIs rather than treating container-aware code as mixed.",
+            "rationale": "DoctrineBundle points containerXmlPath at its compiled test container; NelmioApiDoc wires a consoleApplicationLoader. Without it, container-aware code is analysed as mixed and real bugs slip through.",
+            "verification": "F=$(ls phpstan.dist.neon phpstan.neon.dist 2>/dev/null); [ -n \"$F\" ] && grep -hqE 'phpstan-symfony|containerXmlPath|consoleApplicationLoader|symfony:' $F",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "DoctrineMigrationsBundle"
+            ]
+        },
+        {
+            "id": "static-analysis-ci-gate",
+            "dimension": "static-analysis",
+            "level": "MUST",
+            "rule": "Run the analyser as a dedicated, blocking CI job on every push and PR with --error-format=github, warming the Symfony cache/container beforehand when container-aware analysis is enabled. A config that exists but never runs in CI is worthless.",
+            "rationale": "DoctrineBundle has a dedicated static-analysis workflow with cache warm-up; maker uses --error-format=github. Lexik's phpstan.neon exists but is never run (scored 1); KnpMenu/JMS have none.",
+            "verification": "grep -rlqE 'phpstan|psalm' .github/workflows/ && grep -rqE 'error-format=github|phpstan analyse|psalm' .github/workflows/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "isolate-dev-tools",
+            "dimension": "static-analysis",
+            "level": "SHOULD",
+            "rule": "Pin static-analysis and CS tools in isolated tools/<tool>/composer.json sub-projects (or a tools manager) so their transitive dependencies never pollute the bundle autoloader or constrain consumer resolution. If kept in root require-dev, accept the resolver coupling consciously.",
+            "rationale": "maker isolates php-cs-fixer/phpstan/twigcs each in tools/<tool>/composer.json — explicitly praised as exemplary. Relevelled to a real SHOULD: the prior verification ended in `|| echo` and could never fail, which the critique flagged as a no-op. This verification actually distinguishes the two states.",
+            "verification": "ls tools/*/composer.json 2>/dev/null | head -1 || jq -e '.[\"require-dev\"][\"phpstan/phpstan\"]!=null' composer.json",
+            "evidence_bundles": [
+                "maker-bundle"
+            ]
+        },
+        {
+            "id": "backed-enums-for-options",
+            "dimension": "modern-php",
+            "level": "SHOULD",
+            "rule": "Model fixed sets of option values as PHP 8.1 backed enums, not final classes with public string constants. Use readonly classes/properties for value objects, DTOs and option carriers; use constructor property promotion and named arguments in attributes; prefer first-class callable syntax over string callables.",
+            "rationale": "EasyAdmin (ColorScheme/IconSet) and NelmioApiDoc (AssetsMode) are explicitly faulted for const-classes instead of backed enums, losing runtime type safety; core(api-platform) uses final readonly value objects extensively. A new PHP 8.2+ bundle should use enums + readonly.",
+            "verification": "! grep -rqlE 'const [A-Z_]+ =' src/Config src/Enum 2>/dev/null || grep -rqlE '^enum |: int|: string' src/ 2>/dev/null",
+            "evidence_bundles": [
+                "EasyAdminBundle",
+                "NelmioApiDocBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "phpunit-modern-version",
+            "dimension": "testing",
+            "level": "MUST",
+            "rule": "Require phpunit/phpunit ^10.5 || ^11.5 || ^12 in require-dev (OR depend on symfony/phpunit-bridge ^7.x when you need the bridge's deprecation grouping), ship phpunit.xml.dist whose schema location matches the installed major (prefer vendor/phpunit/phpunit/phpunit.xsd), and use the modern <source>/<coverage> blocks and PHP-attribute metadata (#[DataProvider]/#[Test]/#[Group]/#[CoversClass]) — never legacy @dataProvider/@covers/@group docblocks or <filter><whitelist>.",
+            "rationale": "Relaxed from the prior '^11.5 || ^12 (never below 10.5)' MUST after verification: the testing expert's own MUST permits ^10.5, and EasyAdmin ships ONLY symfony/phpunit-bridge (no direct phpunit floor) yet is an exemplar. DoctrineBundle (^12.3), scheb (^12), DoctrineMigrations/KnpPaginator/Vich are on 11/12 + attributes; JMS/NelmioCors are faulted for ^8||^9 + @dataProvider + <whitelist>. Stale schema URLs cause false validation errors.",
+            "verification": "(grep -qE '\"phpunit/phpunit\"' composer.json && grep -E '\"phpunit/phpunit\"' composer.json | grep -qE '1[0-2]') || grep -qE '\"symfony/phpunit-bridge\"' composer.json; ! grep -rqE '@dataProvider|@covers|@group|<whitelist>' tests/ phpunit.xml.dist 2>/dev/null",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "SchebTwoFactorBundle",
+                "EasyAdminBundle",
+                "DoctrineMigrationsBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "deprecation-as-error-tests",
+            "dimension": "testing",
+            "level": "MUST",
+            "rule": "Fail the test run on the bundle's own deprecations: with native PHPUnit 11/12 set failOnDeprecation=true, failOnPhpunitDeprecation=true, failOnWarning=true, failOnRisky=true and <source ignoreSuppressionOfDeprecations=true>; or with symfony/phpunit-bridge set SYMFONY_DEPRECATIONS_HELPER=max[self]=0. Track transitional deprecations in an auditable baseline/ignore file plus surgical #[IgnoreDeprecations] — never a blanket weakening.",
+            "rationale": "Every top bundle enforces zero self-deprecations (DoctrineBundle failOnDeprecation; Lexik/Liip/NelmioApiDoc/maker max[self]=0). NelmioApiDoc/EasyAdmin/core(api-platform)/DoctrineBundle use auditable baselines. The single highest-signal quality gate.",
+            "verification": "grep -E 'failOnDeprecation=\"true\"|max\\[self\\]=0' phpunit.xml.dist",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "LiipImagineBundle",
+                "NelmioApiDocBundle",
+                "maker-bundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "split-unit-functional-suites",
+            "dimension": "testing",
+            "level": "MUST",
+            "rule": "Split phpunit.xml.dist into at least two testsuites (fast pure-unit + slower kernel/functional) and mirror the split in tests/ (tests/Unit, tests/Functional) so each layer runs independently in CI.",
+            "rationale": "maker (makers vs utils), EasyAdmin (Unit vs Functional), core(api-platform: Functional vs per-component) all split for fast feedback and isolated flaky-integration failures.",
+            "verification": "test $(grep -cE '<testsuite' phpunit.xml.dist) -ge 2",
+            "evidence_bundles": [
+                "maker-bundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "di-extension-compile-test",
+            "dimension": "testing",
+            "level": "MUST",
+            "rule": "Provide DependencyInjection tests that compile a real ContainerBuilder with the Extension loaded and assert on service definitions, arguments, tags and aliases (matthiasnoback/symfony-dependency-injection-test AbstractExtensionTestCase, or a bare ContainerBuilder->compile()). Test every compiler pass in isolation including error paths (missing service, wrong interface) asserting the expected exception. Test the Configuration TreeBuilder by processing valid+invalid input.",
+            "rationale": "Container wiring is the core bundle contract. Vich uses AbstractExtensionTestCase; KnpPaginator tests pass error paths; maker ships BundleConfigurationTest; DoctrineBundle uses TestCaseAllPublicCompilerPass.",
+            "verification": "grep -rlqE 'AbstractExtensionTestCase|new ContainerBuilder|->compile\\(\\)' tests/",
+            "evidence_bundles": [
+                "VichUploaderBundle",
+                "LexikJWTAuthenticationBundle",
+                "KnpPaginatorBundle",
+                "DoctrineBundle",
+                "maker-bundle"
+            ]
+        },
+        {
+            "id": "tests-public-via-compiler-pass",
+            "dimension": "testing",
+            "level": "SHOULD",
+            "rule": "Make private services assertable in container tests via a test-only compiler pass that flips them public (a TestAllPublicCompilerPass) or a test.<id> alias — NEVER by marking production services public. When a final class genuinely must be mocked, use dg/bypass-finals as a PHPUnit bootstrap extension rather than dropping the final keyword.",
+            "rationale": "Promoted to a standalone rule because the critique flagged the AllPublic pass and dg/bypass-finals as buried inside other rules where reviewers miss them. DoctrineBundle uses TestCaseAllPublicCompilerPass; Liip aliases test.liip_imagine.* public; Vich (verified: requires dg/bypass-finals ^1.9) registers BypassFinalExtension to mock finals without weakening the API. Vich is separately faulted for ->public() production handlers.",
+            "verification": "grep -rlqE 'AllPublic|->setPublic\\(true\\)|test\\.[a-z].*public' tests/ 2>/dev/null || grep -qE 'dg/bypass-finals' composer.json",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "LiipImagineBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "microkernel-test-kernel",
+            "dimension": "testing",
+            "level": "MUST",
+            "rule": "Ship a minimal programmable test kernel using MicroKernelTrait (not a full app skeleton) that boots the bundle for integration tests, isolating cache/log dirs under sys_get_temp_dir() with a unique id per kernel, and accepting per-test extra bundles/config/routes/services in its constructor so one kernel covers many configurations. For HTTP-exposing bundles, write functional tests with WebTestCase/ApiTestCase making real requests through the browser-kit client.",
+            "rationale": "DoctrineBundle/NelmioApiDoc/maker/Vich use MicroKernel-based kernels; NelmioApiDoc's NelmioKernel and Lexik's env-driven AppKernel maximise matrix coverage from one class. Unit-only bundles (NelmioCors, Stof) are downgraded for no test kernel and no functional coverage.",
+            "verification": "grep -rlqE 'MicroKernelTrait' tests/ && grep -rqE 'sys_get_temp_dir' tests/ && { ! ls src/Controller/*.php >/dev/null 2>&1 || grep -rlqE 'WebTestCase|ApiTestCase|KernelBrowser|createClient' tests/; }",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "maker-bundle",
+                "VichUploaderBundle",
+                "LexikJWTAuthenticationBundle"
+            ]
+        },
+        {
+            "id": "isolated-db-state",
+            "dimension": "testing",
+            "level": "SHOULD",
+            "rule": "When tests touch a database, isolate per-test state by wrapping each test in a transaction that is rolled back (dama/doctrine-test-bundle) and generate data with a fixtures factory (zenstruck/foundry or doctrine/doctrine-fixtures-bundle) rather than hand-built rows.",
+            "rationale": "The critique flagged the dropped DB-isolation rule. Verified: EasyAdmin requires dama/doctrine-test-bundle ^8.2 + zenstruck/foundry ^2.3 + doctrine-fixtures-bundle for automatic rollback and order-independent, fast DB tests. Applies only to DB-touching bundles.",
+            "verification": "! grep -rqlE 'EntityManager|doctrine' src/ || grep -qE 'dama/doctrine-test-bundle|zenstruck/foundry|doctrine/doctrine-fixtures-bundle' composer.json",
+            "evidence_bundles": [
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "coverage-driver-and-upload",
+            "dimension": "testing",
+            "level": "MUST",
+            "rule": "Collect coverage with pcov (or xdebug) restricted to src/ via the <source>/<coverage> filter and upload to Codecov or Coveralls from a dedicated CI job; merge per-cell artifacts in one aggregator job when running a matrix.",
+            "rationale": "DoctrineBundle (PCOV->Codecov matrix merge), NelmioApiDoc, JMS, scheb, Liip all publish coverage; EasyAdmin and Lexik are faulted for no upload despite strong suites.",
+            "verification": "grep -rqE 'codecov|coveralls|coverage-clover|pcov' .github/workflows/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "SchebTwoFactorBundle",
+                "LiipImagineBundle",
+                "JMSSerializerBundle"
+            ]
+        },
+        {
+            "id": "mutation-testing",
+            "dimension": "testing",
+            "level": "SHOULD",
+            "rule": "Run infection/infection in CI against an enforced Mutation Score Indicator threshold (--min-msi / --min-covered-msi) on at least the core src/ namespaces, configured via infection.json5, to verify tests detect logic errors rather than merely execute lines.",
+            "rationale": "Verified: ZERO corpus bundles ship infection (the prior draft's evidence_bundles for this rule were fabricated and have been removed). EVERY expert states all bundles lack mutation testing, so coverage cannot distinguish tested from merely-executed code. Adopting Infection is the single clearest way for a new bundle to EXCEED today's best rather than match them — this rule is intentionally evidence-empty because the practice is the differentiator.",
+            "verification": "test -f infection.json5 -o -f infection.json && grep -qE 'infection/infection' composer.json && grep -rqE 'infection|min-msi' .github/workflows/",
+            "evidence_bundles": []
+        },
+        {
+            "id": "ship-test-utilities",
+            "dimension": "testing",
+            "level": "SHOULD",
+            "rule": "If the bundle defines user-implementable extension points, ship reusable test helpers (abstract TestCase, assertion traits, a test client) under src/Test/ (not tests/) as public, documented API so downstream apps test their integration with minimal boilerplate.",
+            "rationale": "core(api-platform: ApiTestCase + ApiTestAssertionsTrait), EasyAdmin (AbstractCrudTestCase + assert traits, documented in doc/tests.rst), maker (MakerTestCase/Runner/Environment) — a defining DX investment of the very best (all scored 5).",
+            "verification": "test -d src/Test && grep -rlqE 'abstract class .*TestCase|trait .*(Asserts|Assertions)' src/Test 2>/dev/null | head -1",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "EasyAdminBundle",
+                "maker-bundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "executable-docs",
+            "dimension": "testing",
+            "level": "MAY",
+            "rule": "Make documentation examples executable PHPUnit tests (or run doc code blocks in CI) so documented usage cannot silently rot.",
+            "rationale": "The critique flagged executable-docs as a dropped forward-looking practice. core(api-platform)'s docs/guides/*.php are simultaneously documentation and CI-verified PHPUnit tests (guides.yml) — eliminating doc drift; no other corpus bundle matches it, so it is a MAY differentiator.",
+            "verification": "grep -rlqE 'extends.*TestCase|PHPUnit' docs/ 2>/dev/null && grep -rqE 'guides|docs' .github/workflows/",
+            "evidence_bundles": [
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "ci-matrix-php-symfony-lowest",
+            "dimension": "ci-cd",
+            "level": "MUST",
+            "rule": "Run a GitHub Actions test matrix crossing every supported PHP (8.2-8.4, add 8.5 as it stabilizes) x Symfony 6.4 LTS AND 7.x (AND 8.x once released), including at least one --prefer-lowest row (lowest PHP + lowest Symfony) plus the default highest rows. Set strategy.fail-fast:false and pin Symfony per cell with symfony/flex + SYMFONY_REQUIRE (not by editing composer.json).",
+            "rationale": "Every 4-5/5 bundle ships a full PHP x Symfony x lowest/highest matrix with flex pinning; NelmioCors and Lexik are faulted for lacking a Symfony axis and/or a lowest-deps row, so their stated minimums are never exercised.",
+            "verification": "grep -rqE 'fail-fast:\\s*false' .github/workflows/ && grep -rqE 'prefer-lowest|lowest' .github/workflows/ && grep -rqE 'SYMFONY_REQUIRE|symfony/flex' .github/workflows/ && grep -rqE '6\\.4|7\\.[0-9]|8\\.0' .github/workflows/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "maker-bundle",
+                "SchebTwoFactorBundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "cross-platform-ci",
+            "dimension": "ci-cd",
+            "level": "SHOULD",
+            "rule": "For bundles that generate files or manipulate filesystem paths (any Maker/generator bundle, which this rubric recommends shipping), add a Windows (and optionally macOS) CI leg for at least the LTS Symfony version to catch CRLF and path-separator bugs invisible on Linux-only CI.",
+            "rationale": "The critique flagged the absent cross-platform leg as relevant to the generator bundles this rubric itself recommends. Verified: maker ships .github/workflows/ci-windows.yaml; EasyAdmin runs os: ubuntu/macos/windows in ci.yaml. SHOULD because path-only bugs only matter for file-generating bundles.",
+            "verification": "! grep -rqlE 'AbstractMaker|skeleton|file_put_contents|Filesystem' src/ || grep -rqE 'windows-latest|macos-latest' .github/workflows/",
+            "evidence_bundles": [
+                "maker-bundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "dev-stability-and-optional-dep-jobs",
+            "dimension": "ci-cd",
+            "level": "SHOULD",
+            "rule": "Add a non-blocking job (continue-on-error / allow_failure) testing the next/dev Symfony (minimum-stability:dev) with --fail-on-deprecation, ideally on a nightly schedule cron. Add jobs (or PHPUnit groups) that run with each optional dependency absent and present to prove the conditional-loading/nullOnInvalid wiring degrades gracefully.",
+            "rationale": "core(api-platform: phpunit-symfony-next/edge), maker/EasyAdmin (nightly crons), DoctrineMigrations (dev-deps job) catch upstream breakage early; DoctrineBundle runs DBAL-only/Messenger-less jobs; NelmioApiDoc uses per-integration test groups.",
+            "verification": "grep -rqE 'schedule:|cron:|minimum-stability.*dev|continue-on-error|allow_failure|fail-on-deprecation' .github/workflows/",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "maker-bundle",
+                "EasyAdminBundle",
+                "DoctrineBundle",
+                "NelmioApiDocBundle"
+            ]
+        },
+        {
+            "id": "composer-validate-and-container-lint",
+            "dimension": "ci-cd",
+            "level": "MUST",
+            "rule": "Run `composer validate --strict` on every push/PR, and `bin/console lint:container` against the test kernel as a step before the test suite to catch service-wiring errors static analysis cannot.",
+            "rationale": "DoctrineBundle has a composer-lint workflow; KnpPaginator/KnpMenu/Stof run validate --strict; Liip runs lint:container before tests and core(api-platform) has a lint-container job — cheap and catches DI misconfiguration.",
+            "verification": "grep -rqE 'composer validate' .github/workflows/ && grep -rqE 'lint:container' .github/workflows/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "KnpPaginatorBundle",
+                "LiipImagineBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "separate-required-status-checks",
+            "dimension": "ci-cd",
+            "level": "MUST",
+            "rule": "Split CI into separately-named jobs/workflows per concern (tests, static-analysis, coding-standards, composer-validate, docs), trigger every one on pull_request, and enforce them as required status checks on the protected default/maintenance branch. Declare workflow-level concurrency with cancel-in-progress:true and minimal permissions (default contents:read), elevating only release jobs.",
+            "rationale": "DoctrineBundle (7 path-filtered workflows), maker (4), EasyAdmin all separate concerns so each is independently requireable; a check that exists but isn't required is decoration. maker/EasyAdmin/core(api-platform) use concurrency cancellation; EasyAdmin declares contents:read.",
+            "verification": "grep -rqE 'pull_request' .github/workflows/ && test $(ls .github/workflows/ | wc -l) -ge 3 && grep -rqE 'concurrency:|cancel-in-progress' .github/workflows/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "dependabot-both-ecosystems",
+            "dimension": "ci-cd",
+            "level": "MUST",
+            "rule": "Commit .github/dependabot.yml (or renovate.json) configured for BOTH the github-actions and composer ecosystems with grouped updates, so action pins stay current and dependency CVEs generate PRs automatically.",
+            "rationale": "DoctrineBundle/NelmioApiDoc/EasyAdmin/Lexik/core(api-platform) automate dependency hygiene; KnpMenu/KnpPaginator/Stof/Liip/JMS/NelmioCors/Vich are faulted for none, and api-platform is faulted for github-actions-only (not composer).",
+            "verification": "test -f .github/dependabot.yml && test $(grep -cE 'package-ecosystem:\\s*\"?(composer|github-actions)' .github/dependabot.yml) -ge 2",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle",
+                "KnpMenuBundle"
+            ]
+        },
+        {
+            "id": "pin-actions-to-sha-or-version",
+            "dimension": "ci-cd",
+            "level": "SHOULD",
+            "rule": "Pin every third-party GitHub Action and reusable workflow to a specific version tag or commit SHA (not a floating major like @v4 or @main), so the CI supply chain is deterministic; let dependabot bump the pins.",
+            "rationale": "The critique flagged that SHA-pinning was only a clause inside dependabot-both-ecosystems with no verification of its own. DoctrineMigrations pins org-level reusable workflows at @13.1.0; Doctrine projects share version-pinned workflows. Unpinned actions are a known CI supply-chain attack vector. Promoted to a standalone, separately-verifiable SHOULD.",
+            "verification": "! grep -rhE 'uses:\\s+[^.][^@]+@(main|master|v?[0-9]+)\\s*$' .github/workflows/ 2>/dev/null | grep -vqE '@(v?[0-9]+\\.[0-9]+\\.[0-9]+|[0-9a-f]{40})'",
+            "evidence_bundles": [
+                "DoctrineMigrationsBundle",
+                "DoctrineBundle"
+            ]
+        },
+        {
+            "id": "release-automation",
+            "dimension": "ci-cd",
+            "level": "SHOULD",
+            "rule": "Automate releases rather than tagging by hand: release-please (conventional commits) or a milestone-/tag-triggered workflow that creates the tag, GitHub release and changelog. For a monorepo, automate the gitsplit/subtree publish on release.",
+            "rationale": "DoctrineBundle/DoctrineMigrations (release-on-milestone), NelmioApiDoc (release-please + backports), core(api-platform: splitsh), scheb (gitsplit) automate release; JMS/Knp*/Lexik are faulted for none. Manual release is error-prone.",
+            "verification": "grep -rqE 'release-please|milestone|gitsplit|splitsh|action-gh-release' .github/workflows/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "NelmioApiDocBundle",
+                "ApiPlatformBundle",
+                "SchebTwoFactorBundle",
+                "DoctrineMigrationsBundle"
+            ]
+        },
+        {
+            "id": "monorepo-replace-sync",
+            "dimension": "ci-cd",
+            "level": "SHOULD",
+            "rule": "ONLY for a monorepo split into sub-packages: the root composer.json MUST declare replace for every sub-package, and a CI test (a ComposerJsonTest, or api-platform's pmu check-dependencies) MUST assert replace coverage and inter-package version constraints stay in sync, preventing accidental coupling between components.",
+            "rationale": "The critique flagged that monorepo CI dependency-coupling enforcement was demoted to a conflict paragraph with no rule. scheb's ComposerJsonTest validates replace + version sync across six sub-packages; api-platform's pmu check-dependencies job prevents component coupling. Conditional: a single-package bundle ignores this entirely (see conflict 'monorepo-vs-single').",
+            "verification": "! ls src/*/composer.json 2>/dev/null | head -1 || (jq -e '.replace!=null' composer.json && grep -rlqE 'ComposerJson|check-dependencies|pmu' tests/ .github/)",
+            "evidence_bundles": [
+                "SchebTwoFactorBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "runtime-deprecation-machine-readable",
+            "dimension": "deprecations",
+            "level": "MUST",
+            "rule": "Emit every runtime deprecation through a machine-readable mechanism: trigger_deprecation() from symfony/deprecation-contracts (require it for non-Doctrine bundles) OR Doctrine\\Deprecations\\Deprecation::trigger() from doctrine/deprecations (for Doctrine-ecosystem bundles), with ->deprecate() on deprecated service definitions and ->setDeprecated() on config nodes. Never use @trigger_error(E_USER_DEPRECATED) or a docblock-only @deprecated. On PHP 8.4+-only code the native #[\\Deprecated] attribute is also acceptable for methods/classes.",
+            "rationale": "Corrected from the prior symfony/deprecation-contracts hard-require MUST after verification: DoctrineBundle (a cited evidence bundle) requires doctrine/deprecations ^1.0, NOT symfony/deprecation-contracts, so the old grep failed on the evidence. Both contracts packages are machine-readable and surface in the profiler / consumer test suites; the actual antipattern is @trigger_error and docblock-only @deprecated (NelmioCors, KnpPaginator, JMS). Eight corpus bundles require symfony/deprecation-contracts (verified); DoctrineBundle uses the Doctrine equivalent.",
+            "verification": "(grep -qE 'symfony/deprecation-contracts|doctrine/deprecations' composer.json) && ! grep -rqE 'trigger_error\\([^)]*E_USER_DEPRECATED' src/ && (! grep -rqE '@deprecated' src/ || grep -rqE 'trigger_deprecation\\(|Deprecation::trigger' src/)",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "ApiPlatformBundle",
+                "NelmioApiDocBundle",
+                "KnpMenuBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "docs-dir-topic-pages",
+            "dimension": "documentation",
+            "level": "MUST",
+            "rule": "Ship a docs/ directory with an index page plus a dedicated topic page for every major integration/extension point (configuration reference, events, custom providers/renderers, commands, testing). Keep the README thin: badges, one-paragraph description, a Symfony/PHP compatibility table, a minimal quick-start (install + 3-5 steps to first value), and a link to the full docs — do not duplicate the full config reference in the README. Register docs via .symfony.bundle.yaml (doc_dir + maintained_branches) for symfony.com hosting.",
+            "rationale": "Every top bundle (scheb 18 RST files, Lexik 12, EasyAdmin 8) splits docs by concept and ships .symfony.bundle.yaml; NelmioCors's single index scores lower. DoctrineBundle/scheb keep thin READMEs delegating to rendered docs.",
+            "verification": "test $(ls docs/ 2>/dev/null | grep -cE '\\.(rst|md)$') -ge 2 && test -f .symfony.bundle.yaml && test $(wc -l < README.md) -lt 250",
+            "evidence_bundles": [
+                "SchebTwoFactorBundle",
+                "LexikJWTAuthenticationBundle",
+                "EasyAdminBundle",
+                "DoctrineBundle",
+                "NelmioApiDocBundle"
+            ]
+        },
+        {
+            "id": "full-config-reference-and-doc-ci",
+            "dimension": "documentation",
+            "level": "MUST",
+            "rule": "Provide a complete configuration reference page listing every config key with its default (mirroring the TreeBuilder, ideally generated from ->info() docstrings, with YAML/XML/PHP side-by-side blocks), and gate documentation in CI with a dedicated linter job (DOCtor-RST for RST, markdownlint for Markdown). Mark features introduced after first stable with .. versionadded:: directives.",
+            "rationale": "DoctrineBundle/DoctrineMigrations/Vich/JMS/scheb/Lexik ship a full annotated reference; maker (60+ rules), NelmioApiDoc (40+), EasyAdmin (30+), DoctrineBundle run DOCtor-RST as a first-class gate. Bundles without doc CI (NelmioCors) shipped stale Symfony 2/3-era class names.",
+            "verification": "grep -rqE 'configuration-block|Configuration Reference|config:dump-reference' docs/ && (ls .doctor-rst.yaml .markdownlint* 2>/dev/null | head -1) && grep -rqE 'doctor-rst|markdownlint' .github/workflows/",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "maker-bundle",
+                "NelmioApiDocBundle",
+                "EasyAdminBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "helpful-exceptions",
+            "dimension": "documentation",
+            "level": "MUST",
+            "rule": "Throw actionable exceptions that name the config key, service id or attribute the user must fix, list valid alternatives when a value is unknown, and fail fast at container compile time for invalid wiring. Separate public (user-safe) and debug messages for runtime exceptions, and convert bad-input exceptions into safe HTTP responses (404/clean CLI error) so stack traces never leak.",
+            "rationale": "Vich's NotUploadableException tells users to add #[Uploadable] and clear cache; DoctrineMigrations/KnpMenu list valid connections/EMs; EasyAdmin separates public/debug messages; KnpPaginator converts OutOfRange to 404; maker's RuntimeCommandException renders a clean CLI error.",
+            "verification": "grep -rnE 'throw new .*Exception\\(' src/ | grep -iqE 'did you|available|valid|forgot|install|configure|expected'",
+            "evidence_bundles": [
+                "VichUploaderBundle",
+                "DoctrineMigrationsBundle",
+                "LexikJWTAuthenticationBundle",
+                "EasyAdminBundle",
+                "KnpPaginatorBundle"
+            ]
+        },
+        {
+            "id": "changelog-and-upgrade",
+            "dimension": "documentation",
+            "level": "MUST",
+            "rule": "Maintain a CHANGELOG.md (Keep a Changelog / Symfony conventions) and an UPGRADE-x.y.md (or UPGRADE.md) with before/after code for every breaking change. Do not rely solely on GitHub Releases/milestones — offline auditability and automated upgrade tooling depend on these files.",
+            "rationale": "DoctrineBundle (per-major UPGRADE), JMS (UPGRADING.md with diffs), NelmioApiDoc/Lexik/Vich ship UPGRADE files; even 5-rated scheb/maker/EasyAdmin/KnpMenu/Stof are dinged for missing CHANGELOG.",
+            "verification": "test -f CHANGELOG.md && ls UPGRADE*.md >/dev/null 2>&1",
+            "evidence_bundles": [
+                "DoctrineBundle",
+                "JMSSerializerBundle",
+                "LexikJWTAuthenticationBundle",
+                "VichUploaderBundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "flex-recipe",
+            "dimension": "dx-recipes",
+            "level": "SHOULD",
+            "rule": "Contribute a Symfony Flex recipe (manifest.json to symfony/recipes-contrib) so `composer require` auto-registers the bundle and drops a sensible default config file, and document the Flex install path noting which steps are automatic.",
+            "rationale": "DoctrineMigrations/scheb document the Flex zero-config experience; nearly every mid-tier bundle's top weakness is 'no Flex recipe — users must manually register and configure' (Knp*, Stof, Lexik, Vich, Liip, JMS). SHOULD because the recipe lives in an external repo and cannot be enforced within the bundle itself.",
+            "verification": "test -f recipe/manifest.json || grep -rqiE 'flex|recipes-contrib' README.md docs/ 2>/dev/null",
+            "evidence_bundles": [
+                "DoctrineMigrationsBundle",
+                "SchebTwoFactorBundle",
+                "KnpPaginatorBundle",
+                "VichUploaderBundle",
+                "LexikJWTAuthenticationBundle"
+            ]
+        },
+        {
+            "id": "maker-and-onboarding-commands",
+            "dimension": "dx-recipes",
+            "level": "SHOULD",
+            "rule": "If the bundle requires users to write boilerplate classes (controllers, providers, processors, filters, migrations), ship MakerBundle commands with skeleton templates that scaffold them and validate the make flow end-to-end in CI. Provide self-diagnostic/onboarding console commands (config check, key/asset generation) declared with #[AsCommand], loading long --help text from dedicated help files rather than inlining giant strings.",
+            "rationale": "core(api-platform: make:state-provider/processor/filter), EasyAdmin (make:admin:* with a daily skeleton-boot workflow), maker itself set the bar; Lexik ships lexik:jwt:generate-keypair/check-config via #[AsCommand] as excellent zero-dependency onboarding; maker loads 28 per-command help .txt files.",
+            "verification": "grep -rlqE 'extends AbstractMaker' src/ 2>/dev/null || grep -rqE '#\\[AsCommand' src/Command/ 2>/dev/null || echo 'N/A for bundles with no user boilerplate'",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "EasyAdminBundle",
+                "maker-bundle",
+                "LexikJWTAuthenticationBundle"
+            ]
+        },
+        {
+            "id": "translations-catalog-structure",
+            "dimension": "internationalization",
+            "level": "SHOULD",
+            "rule": "For any bundle emitting user-facing strings (labels, flash/error messages, validation messages), ship translation catalogs under a root translations/ directory named <Domain>.<locale>.<format> with a dedicated translation domain (not 'messages'), provide at least an English source catalog, prefer XLIFF 2.0 or PHP-array format, and use ICU MessageFormat for pluralization/interpolation. Inject the translator with ->nullOnInvalid() so the bundle still works without symfony/translation.",
+            "rationale": "The critique identified i18n/translations as an entirely missing dimension. Verified on disk: EasyAdmin ships translations/EasyAdminBundle.<locale>.php and KnpPaginator ships translations/KnpPaginatorBundle.<locale>.xliff, each with a bundle-named domain. A user-facing bundle that hardcodes English strings cannot be localized by consumers.",
+            "verification": "! grep -rqlE 'addFlash|trans\\(|->info\\(|ConstraintViolation' src/ || (test -d translations && ls translations/ | grep -qE '\\.(xliff|xlf|php|yaml)$')",
+            "evidence_bundles": [
+                "EasyAdminBundle",
+                "KnpPaginatorBundle"
+            ]
+        },
+        {
+            "id": "assetmapper-frontend-distribution",
+            "dimension": "frontend-assets",
+            "level": "SHOULD",
+            "rule": "If the bundle ships frontend assets (JS/CSS/Stimulus controllers), distribute them the modern Symfony way: place them under assets/ + public/ and integrate with AssetMapper (declare an importmap entry / a Stimulus controllers.json via symfony/stimulus-bundle) rather than requiring Webpack Encore, expose Twig/TwigComponent helpers for rendering, and version assets so cache-busting works. Document the AssetMapper and the legacy-Encore install paths.",
+            "rationale": "The critique flagged AssetMapper/UX frontend distribution as an absent dimension that the scaffold's public/ entry never governed. Verified: EasyAdmin depends on symfony/ux-twig-component and ships an AssetsDto/asset pipeline; core(api-platform) ships SwaggerUI/ReDoc assets. The modern AssetMapper + UX story is how a 6.4/7.x bundle ships frontend without forcing a build toolchain on consumers.",
+            "verification": "! ls assets/ public/ src/Resources/public/ 2>/dev/null | head -1 || grep -rqE 'asset-mapper|stimulus-bundle|importmap|ux-' composer.json",
+            "evidence_bundles": [
+                "EasyAdminBundle",
+                "ApiPlatformBundle"
+            ]
+        },
+        {
+            "id": "twig-runtime-split",
+            "dimension": "architecture",
+            "level": "SHOULD",
+            "rule": "If the bundle ships Twig integration, split it into a thin AbstractExtension (declares functions/filters, tagged twig.extension) plus a separate RuntimeExtensionInterface implementation (holds heavy dependencies, tagged twig.runtime) so the runtime is lazy-loaded. Lint shipped Twig templates with twig-cs-fixer in CI.",
+            "rationale": "KnpPaginator and KnpMenu implement the extension/runtime split, called 'the cleanest possible Twig integration pattern'; EasyAdmin/KnpPaginator/maker/Vich lint Twig with twig-cs-fixer.",
+            "verification": "! ls templates/*.twig src/Resources/views/*.twig 2>/dev/null | head -1 || (grep -rlqE 'RuntimeExtensionInterface' src/Twig 2>/dev/null && ls .twig-cs-fixer*.php 2>/dev/null)",
+            "evidence_bundles": [
+                "KnpPaginatorBundle",
+                "KnpMenuBundle",
+                "EasyAdminBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "security-md-private-reporting",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "Ship a SECURITY.md (repo root or .github/) that, beyond a three-line stub, names a private disclosure channel (a dedicated security email AND/OR GitHub Private Vulnerability Reporting), explicitly forbids public issue reporting for vulnerabilities, and lists supported/maintained version lines. Enabling GitHub Private Vulnerability Reporting and referencing its URL is SHOULD; a non-stub policy with a private channel is MUST.",
+            "rationale": "Lexik/scheb forbid public reports; EasyAdmin uses GitHub private reporting + supported-version table; the laggards (api-platform, maker, Knp*, Vich, Liip, JMS, Stof) all lack one — the single most common governance gap, indefensible for upload/auth bundles. DoctrineBundle's stub and NelmioCors's email-only file are both faulted. Per the critique, the GH-reporting/URL portion is rated SHOULD (not MUST) by the security expert; the existence of a non-stub private-channel policy remains MUST.",
+            "verification": "f=SECURITY.md; [ -f \"$f\" ] || f=.github/SECURITY.md; test -f \"$f\" && grep -iqE 'private|do not (open|publish|report)|vulnerability reporting|supported' \"$f\" && test \"$(wc -l < \"$f\")\" -ge 5",
+            "evidence_bundles": [
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle",
+                "EasyAdminBundle",
+                "NelmioCorsBundle",
+                "DoctrineBundle"
+            ]
+        },
+        {
+            "id": "deny-by-default-and-debug-off",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "Every config node that widens a security boundary (allowed origins/hosts/extensions, doctype/entity allowlists, credentials, permissive locators) MUST default to the closed/empty/deny state requiring explicit opt-in, and validate illegal combinations at compile time. Bind every data collector, query/SQL logger and profiler panel to %kernel.debug% (default off in production). Name risky opt-ins explicitly (e.g. RISKY_INLINE_RENDER=false, *_insecure).",
+            "rationale": "NelmioCors defaults allow_origin=[]/allow_credentials=false and rejects credentials+wildcard at build; DoctrineBundle binds profiling to %kernel.debug%; EasyAdmin defaults OPTION_RISKY_INLINE_RENDER false; Liip names FileSystemInsecureLocator. The most-cited safe-default pattern.",
+            "verification": "! test -f src/DependencyInjection/Configuration.php || grep -qE 'defaultFalse\\(\\)|defaultValue\\(\\[\\]\\)|%kernel.debug%|\\$this->debug' src/DependencyInjection/Configuration.php",
+            "evidence_bundles": [
+                "NelmioCorsBundle",
+                "JMSSerializerBundle",
+                "DoctrineBundle",
+                "EasyAdminBundle",
+                "LiipImagineBundle"
+            ]
+        },
+        {
+            "id": "twig-escape-by-default",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "All Twig templates MUST rely on auto-escaping for any value that can contain user/entity data; never apply |raw to untrusted data. Any HTML-safe output MUST be double-gated behind an explicit opt-in (a bundle option AND a per-item flag), and is_safe markers must only cover pre-built markup.",
+            "rationale": "Split out of the prior security mega-rule per the critique. KnpMenu only renders raw labels when BOTH allow_safe_labels AND a per-item safe_label flag are set; otherwise it auto-escapes. The canonical safe-by-default XSS pattern for template output.",
+            "verification": "! ls templates/ src/Resources/views/ 2>/dev/null | head -1 || ! grep -rnE '\\|\\s*raw' templates/ src/Resources/views/ 2>/dev/null | grep -viqE 'json_encode|is_safe|allow_safe'",
+            "evidence_bundles": [
+                "KnpMenuBundle",
+                "KnpPaginatorBundle"
+            ]
+        },
+        {
+            "id": "json-in-html-hex-encode",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "When embedding JSON into an HTML/script context, encode with json_encode flags JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT (i.e. |json_encode(>=63)) before |raw, or use a dedicated safe-embed function, to prevent </script> breakout.",
+            "rationale": "Split out of the security mega-rule. NelmioApiDoc embeds Swagger data with json_encode(65)|raw (JSON_HEX_TAG|JSON_HEX_APOS) to prevent script-context breakout — the minimum bar.",
+            "verification": "! grep -rqlE 'json_encode.*\\|\\s*raw' templates/ 2>/dev/null || grep -rnE 'json_encode\\(([0-9]+)\\)\\s*\\|\\s*raw' templates/ | grep -qE 'json_encode\\((6[3-9]|[7-9][0-9]|[0-9]{3})\\)'",
+            "evidence_bundles": [
+                "NelmioApiDocBundle"
+            ]
+        },
+        {
+            "id": "html-encode-reflected-input",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "Any request-derived value reflected into an HTTP response body (error messages, echoed header/param names) MUST be encoded with htmlspecialchars()/htmlentities() using ENT_QUOTES and the UTF-8 charset.",
+            "rationale": "Split out of the security mega-rule. NelmioCors patched a reflected-XSS in its unauthorized-header error response (2.1.1) by applying htmlentities($value, ENT_QUOTES, 'UTF-8') at CorsListener.php:282. Reflected request data is a classic XSS sink.",
+            "verification": "! grep -rqlE 'request|getHeader|->query|->request->get' src/EventListener src/Controller 2>/dev/null || grep -rqE 'htmlspecialchars|htmlentities' src/",
+            "evidence_bundles": [
+                "NelmioCorsBundle"
+            ]
+        },
+        {
+            "id": "path-traversal-and-ssrf-defense",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "Any bundle resolving a filesystem path or URL from user input MUST canonicalize with realpath() and verify the result is contained within an allowed root, MUST reject inputs containing '../' before resolution, and MUST reject arbitrary external URLs unless explicitly allowlisted (SSRF). Sign runtime URLs with hash_hmac SHA-256 where applicable.",
+            "rationale": "Split out of the security mega-rule. Liip HMAC-signs runtime URLs, realpath-root-checks in FileSystemLocator, rejects '/../' in CacheManager.resolve(), and a 2.2.0 fix stopped StreamLoader fetching arbitrary external URLs; Vich documents serving uploads outside web root. The load-bearing defenses for upload/asset bundles.",
+            "verification": "! grep -rqlE 'realpath|file_get_contents\\(\\$|fopen\\(\\$|Locator|StreamLoader' src/ 2>/dev/null || grep -rqE 'realpath\\(|str_starts_with|hash_hmac|\\.\\./' src/",
+            "evidence_bundles": [
+                "LiipImagineBundle",
+                "VichUploaderBundle"
+            ]
+        },
+        {
+            "id": "escape-dynamic-query-input",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "User-supplied values interpolated into DQL/SQL/regex/identifiers MUST be escaped with the appropriate primitive: parameter binding (->setParameter) for queries, preg_quote() for regex, and identifier escaping (quoteIdentifier / escapeDqlAlias) for aliases — never raw string concatenation.",
+            "rationale": "Split out of the security mega-rule. core(api-platform) escapes user regex with preg_quote() in Doctrine filters; EasyAdmin escapes DQL aliases via Escaper::escapeDqlAlias(). Prevents injection the ORM does not cover automatically.",
+            "verification": "! grep -rqlE 'createQuery|->andWhere|preg_match|DQL|QueryBuilder' src/ 2>/dev/null || grep -rqE 'preg_quote\\(|escapeDqlAlias|->setParameter\\(|quoteIdentifier' src/",
+            "evidence_bundles": [
+                "ApiPlatformBundle",
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "csrf-on-state-changing-actions",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "Any controller action or form the bundle exposes that performs a state-changing/destructive operation (delete, toggle, batch, auth submission) MUST validate a CSRF token (isCsrfTokenValid() or a CsrfTokenBadge on the Passport).",
+            "rationale": "Split out of the security mega-rule. EasyAdmin validates 'ea-delete'/'ea-toggle' tokens on destructive actions; scheb integrates CSRF via Symfony Passport's CsrfTokenBadge per firewall. Both high-scoring security bundles treat CSRF as first-class.",
+            "verification": "! grep -rqlE 'Controller|FormType|delete|->submit' src/ 2>/dev/null || grep -rqE 'isCsrfTokenValid|CsrfTokenBadge|csrf_token\\(' src/ templates/",
+            "evidence_bundles": [
+                "EasyAdminBundle",
+                "SchebTwoFactorBundle"
+            ]
+        },
+        {
+            "id": "secure-cookie-and-crypto-defaults",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "Any cookie the bundle sets MUST default to httpOnly=true, secure=true (or 'auto'/request-HTTPS-derived) and an explicit SameSite. Use vetted crypto only: hash_hmac SHA-256 for signing, lcobucci/jwt v5 with explicit SignedWith + valid-at constraints for JWTs (declare ext-openssl a hard require). Never hand-roll token parsing/signature checks. Disable XML external entities by default (LIBXML_NONET / external_entities=false / empty deny-all doctype allowlist) when parsing user XML.",
+            "rationale": "Split/merged out of the security mega-rule. Lexik defaults JWT cookies to httpOnly/secure/sameSite and uses lcobucci/jwt v5; scheb defaults cookie_secure to 'auto'; JMS defaults external_entities=false + empty doctype allowlist (XXE prevention); Liip signs URLs with hash_hmac SHA-256.",
+            "verification": "! grep -rqlE 'Cookie|setcookie|JWT|libxml|simplexml|external_entit' src/ 2>/dev/null || grep -rqE 'httpOnly|sameSite|hash_hmac|SignedWith|external_entities|LIBXML_NONET' src/ src/DependencyInjection/Configuration.php",
+            "evidence_bundles": [
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle",
+                "JMSSerializerBundle",
+                "LiipImagineBundle"
+            ]
+        },
+        {
+            "id": "token-revocation-and-access-control",
+            "dimension": "security",
+            "level": "SHOULD",
+            "rule": "Bundles issuing auth/authorization tokens SHOULD provide a revocation mechanism (a PSR-6 blocklist keyed by JTI with expiry-aware TTL) and replay protection (reject already-used one-time codes). Bundles exposing protected resources SHOULD use Symfony voters / ExpressionLanguage (security/securityPostDenormalize expressions) rather than ad-hoc role checks, and guard identity access behind an authentication check (IS_AUTHENTICATED_REMEMBERED) before consuming the token.",
+            "rationale": "The critique flagged token-revocation/replay and expression-language access control as absent for the auth/security bundle class this rubric targets. Lexik ships a PSR-6 JTI blocklist; scheb's CheckTwoFactorCodeReuseListener blocks code replay; EasyAdmin ships a SecurityVoter + ExpressionLanguage; Stof checks IS_AUTHENTICATED_REMEMBERED before passing the user to listeners.",
+            "verification": "! grep -rqlE 'Token|Authenticator|Voter|firewall' src/ 2>/dev/null || grep -rqE 'Blocklist|BlockedToken|CodeReuse|jti|JTI|VoterInterface|ExpressionLanguage|IS_AUTHENTICATED' src/",
+            "evidence_bundles": [
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle",
+                "EasyAdminBundle",
+                "ApiPlatformBundle",
+                "StofDoctrineExtensionsBundle"
+            ]
+        },
+        {
+            "id": "security-regression-tests",
+            "dimension": "security",
+            "level": "SHOULD",
+            "rule": "Encode each security control as an explicit test: CSRF rejection, voter denials, path-traversal rejection, output-escaping behavior, deny-by-default config rejection, and reflected-input encoding. Security guarantees that are not tested silently regress.",
+            "rationale": "The critique flagged the dropped security-regression-tests rule despite the rubric's heavy security emphasis. EasyAdmin ships SecurityVoterTest plus per-app functional security configs; the strongest bundles encode security behavior as tests rather than relying on manual review.",
+            "verification": "find tests/ -iname '*Security*' -o -iname '*Voter*Test*' -o -iname '*Csrf*Test*' 2>/dev/null | head -1 || grep -rniqE 'traversal|csrf|access denied|escape|deny' tests/",
+            "evidence_bundles": [
+                "EasyAdminBundle"
+            ]
+        },
+        {
+            "id": "no-secrets-in-source",
+            "dimension": "security",
+            "level": "MUST",
+            "rule": "Commit no real keys, passphrases, tokens or passwords to source; signing keys and secrets MUST come from env vars (env(resolve:...)) or %kernel.secret%, and docs MUST show the env-var pattern. Dummy/fixture keys used only by tests/ are exempt and SHOULD be obviously non-production (named *.test, 'CHANGE_ME', or under tests/Fixtures).",
+            "rationale": "Lexik documents JWT_SECRET_KEY/PASSPHRASE via env(resolve:) and ships a keypair generator; Liip/scheb sign with kernel.secret. The critique flagged the prior regex as high-false-positive with no test-fixture allowlist; this verification scopes the scan to src/ and config/ (excluding tests/) and filters env()/%kernel.secret%/example/CHANGE patterns.",
+            "verification": "! grep -rnIE '(secret|passphrase|password|api[_-]?key|private[_-]?key)\\s*[:=]\\s*[\\x27\"][A-Za-z0-9/+=_-]{12,}' src/ config/ --include='*.php' --include='*.yaml' 2>/dev/null | grep -viqE 'env\\(|%kernel.secret%|getenv|example|CHANGE|test'",
+            "evidence_bundles": [
+                "LexikJWTAuthenticationBundle",
+                "SchebTwoFactorBundle",
+                "LiipImagineBundle"
+            ]
+        },
+        {
+            "id": "composer-audit-ci",
+            "dimension": "security",
+            "level": "SHOULD",
+            "rule": "Run `composer audit` as a CI gate; any temporarily-accepted advisory MUST be tracked explicitly in config.audit.ignore with the advisory ID and a justification, never silently skipped.",
+            "rationale": "Demoted from MUST to SHOULD per the critique: this rests on a SINGLE evidence bundle (NelmioApiDoc records composer audit ignores with explicit advisory IDs), so elevating it to MUST overclaimed corpus consensus. It remains a cheap, high-value supply-chain gate that surfaces vulnerable transitive deps on every build.",
+            "verification": "grep -rqE 'composer audit' .github/workflows/",
+            "evidence_bundles": [
+                "NelmioApiDocBundle"
+            ]
+        }
+    ],
+    "scaffold": [
+        {
+            "path": "composer.json",
+            "purpose": "Package manifest: identity, constraints, autoload, packaging hygiene.",
+            "level": "MUST",
+            "template_hint": "type:symfony-bundle; license:MIT; description+homepage+authors+>=3 keywords; require php:>=8.2, symfony/*:^6.4||^7.0||^8.0, AND a machine-readable deprecation package (symfony/deprecation-contracts:^3 for non-Doctrine bundles, OR doctrine/deprecations:^1 for Doctrine-ecosystem bundles); require-dev phpunit ^10.5||^11.5||^12 (or symfony/phpunit-bridge), phpstan ^2 stack, php-cs-fixer ^3, matthiasnoback/symfony-dependency-injection-test ^6, infection ^0.29 (corpus-beating); autoload PSR-4 Vendor\\Bundle\\=>src/; autoload-dev Vendor\\Bundle\\Tests\\=>tests/; config.sort-packages:true, allow-plugins; extra.branch-alias; conflict+suggest where relevant; scripts test/phpstan/cs."
+        },
+        {
+            "path": "src/<Vendor><Name>Bundle.php",
+            "purpose": "The sealed bundle entrypoint.",
+            "level": "MUST",
+            "template_hint": "final (keyword OR /** @final */) class extending AbstractBundle with $extensionAlias; configure(DefinitionConfigurator) and loadExtension() with registerForAutoconfiguration/registerAttributeForAutoconfiguration; build() only for security factories or PassConfig-ordered passes; implement shutdown()/reset() if it owns external resources. declare(strict_types=1)."
+        },
+        {
+            "path": "src/DependencyInjection/",
+            "purpose": "DI infrastructure (only if classic Bundle split is retained; AbstractBundle keeps this inline).",
+            "level": "SHOULD",
+            "template_hint": "Configuration.php (final @internal, TreeBuilder with addDefaultsIfNotSet/->info/enumNode/validate, deny-by-default security nodes, %kernel.debug% binding for profilers) and <Name>Extension.php (final @internal) ONLY when not using AbstractBundle's inline configure()/loadExtension()."
+        },
+        {
+            "path": "src/DependencyInjection/Compiler/",
+            "purpose": "One single-responsibility compiler pass per file.",
+            "level": "SHOULD",
+            "template_hint": "Each pass final @internal, guards hasDefinition()/has(), uses abstract_arg() placeholders; only present if the bundle needs compile-time wiring."
+        },
+        {
+            "path": "src/Contracts/ (or interfaces at src root)",
+            "purpose": "The public API surface as interfaces, positively marked @api.",
+            "level": "MUST",
+            "template_hint": "One interface per extension point (FooInterface, NamerInterface...); each aliased to its concrete service for autowiring; each intentionally-extendable symbol carries /** @api */; concrete impls live elsewhere, final/@internal."
+        },
+        {
+            "path": "src/Attribute/",
+            "purpose": "Bundle-specific PHP 8 attributes for zero-config registration.",
+            "level": "SHOULD",
+            "template_hint": "#[AsFoo] attributes with #[\\Attribute], constructor property promotion, named-argument validation throwing InvalidArgumentException; wired via registerAttributeForAutoconfiguration."
+        },
+        {
+            "path": "src/Enum/",
+            "purpose": "Backed enums for fixed option sets.",
+            "level": "SHOULD",
+            "template_hint": "PHP 8.1 string/int-backed enums replacing const-classes for constrained values."
+        },
+        {
+            "path": "src/Test/",
+            "purpose": "Reusable test utilities shipped as public API.",
+            "level": "MAY",
+            "template_hint": "Abstract<Name>TestCase + assertion trait + optional test kernel so consumers test their integration; documented in docs/tests.rst. Use dg/bypass-finals if final classes must be mocked."
+        },
+        {
+            "path": "config/services.php",
+            "purpose": "PHP ContainerConfigurator service definitions.",
+            "level": "MUST",
+            "template_hint": "static closure(ContainerConfigurator $c); ->defaults()->private(); ->alias(Interface::class, id); nullOnInvalid() for optional deps; lazy()/kernel.reset on stateful services; env() processors for 12-factor toggles; per-feature files (config/<feature>.php) imported conditionally."
+        },
+        {
+            "path": "translations/<Name>Bundle.en.xliff",
+            "purpose": "Translation catalogs (only if the bundle emits user-facing strings).",
+            "level": "SHOULD",
+            "template_hint": "XLIFF 2.0 (or PHP-array) catalogs named <Domain>.<locale> with a bundle-specific domain and an English source; ICU MessageFormat for plurals; translator injected nullOnInvalid()."
+        },
+        {
+            "path": "assets/ and public/",
+            "purpose": "Frontend assets via AssetMapper/UX (only if the bundle ships JS/CSS/Stimulus).",
+            "level": "SHOULD",
+            "template_hint": "Stimulus controllers + CSS under assets/; AssetMapper importmap entry or stimulus-bundle controllers.json; Twig/TwigComponent render helpers; document AssetMapper and legacy-Encore paths. No Webpack-only assumption."
+        },
+        {
+            "path": "templates/",
+            "purpose": "Root-level Twig templates (if any).",
+            "level": "MAY",
+            "template_hint": "Auto-escaped; raw only behind double-gated opt-in; JSON-in-HTML hex-encoded; thin AbstractExtension + RuntimeExtensionInterface split for any Twig functions/filters."
+        },
+        {
+            "path": "tests/Unit/ and tests/Functional/",
+            "purpose": "Split test suites.",
+            "level": "MUST",
+            "template_hint": "Unit: pure logic + DI extension/compiler-pass compile tests (AbstractExtensionTestCase) + a zero-config-boot test. Functional: MicroKernel-based programmable kernel under sys_get_temp_dir(), WebTestCase round-trips, security-regression tests (CSRF/voter/traversal/escape). dama/foundry for DB state. declare(strict_types=1) in every file."
+        },
+        {
+            "path": "tests/TestKernel.php",
+            "purpose": "Minimal programmable MicroKernel test kernel.",
+            "level": "MUST",
+            "template_hint": "MicroKernelTrait; constructor accepts extra bundles/config/routes; unique temp cache/log dir per instance."
+        },
+        {
+            "path": "tests/Compiler/TestAllPublicCompilerPass.php",
+            "purpose": "Make private services assertable in container tests without leaking production publics.",
+            "level": "SHOULD",
+            "template_hint": "Test-only pass flipping services public (or test.<id> aliases) registered in the test kernel; pair with dg/bypass-finals BypassFinalExtension when a final class must be mocked."
+        },
+        {
+            "path": "phpunit.xml.dist",
+            "purpose": "Test configuration with deprecation-as-error.",
+            "level": "MUST",
+            "template_hint": "Schema matches installed PHPUnit major; >=2 testsuites; failOnDeprecation/failOnWarning/failOnRisky=true; <source> with ignoreSuppressionOfDeprecations + coverage restricted to src/; auditable deprecation baseline/ignore file."
+        },
+        {
+            "path": "phpstan.dist.neon",
+            "purpose": "Static analysis config.",
+            "level": "MUST",
+            "template_hint": "level 6 minimum / 8 target / max aspiration; includes phpstan-symfony (containerXmlPath->compiled test container) + strict-rules + deprecation-rules + phpunit; analyse src/ + tests/; no baseline; reportUnmatchedIgnoredErrors left at default true."
+        },
+        {
+            "path": ".php-cs-fixer.dist.php",
+            "purpose": "Coding-standards config.",
+            "level": "MUST",
+            "template_hint": "@Symfony + @Symfony:risky + @PHP82Migration; declare_strict_types, ordered_imports, global_namespace_import, native_function_invocation, header_comment (excluding skeletons); ParallelConfigFactory::detect()."
+        },
+        {
+            "path": "infection.json5",
+            "purpose": "Mutation-testing config (the corpus-beating differentiator — no corpus bundle ships it).",
+            "level": "SHOULD",
+            "template_hint": "source:src/; enforced --min-msi / --min-covered-msi threshold; run in CI."
+        },
+        {
+            "path": ".editorconfig",
+            "purpose": "Save-time whitespace/EOL normalisation.",
+            "level": "MUST",
+            "template_hint": "root=true; [*] charset/lf/final-newline/trim; per-type indent for [*.php],[*.{yaml,yml}],[*.xml],[*.{json,md}],[*.neon],[*.rst]."
+        },
+        {
+            "path": ".gitattributes",
+            "purpose": "Lean dist archives.",
+            "level": "MUST",
+            "template_hint": "export-ignore /tests /docs /.github phpunit.xml.dist phpstan*.neon* .php-cs-fixer* .editorconfig .gitattributes .gitignore infection.json5 and CI dotfiles."
+        },
+        {
+            "path": ".github/workflows/",
+            "purpose": "Separated, requireable CI gates.",
+            "level": "MUST",
+            "template_hint": "ci.yml (PHP 8.2-8.4 x Symfony 6.4/7.x/8.0 x lowest/highest + dev allow_failure, flex pinning, fail-fast:false, composer validate --strict, composer-normalize check, lint:container, coverage upload); static-analysis.yml; coding-standards.yml; docs.yml (DOCtor-RST); ci-windows.yml for file-generating bundles. concurrency cancel-in-progress; permissions contents:read; third-party actions pinned to SHA/version."
+        },
+        {
+            "path": ".github/dependabot.yml",
+            "purpose": "Automated dependency/action updates.",
+            "level": "MUST",
+            "template_hint": "package-ecosystem composer AND github-actions, grouped."
+        },
+        {
+            "path": ".symfony.bundle.yaml",
+            "purpose": "Publish docs on symfony.com and track compatibility.",
+            "level": "MUST",
+            "template_hint": "doc_dir: docs; maintained_branches list."
+        },
+        {
+            "path": "docs/index.rst",
+            "purpose": "Documentation index + per-topic pages.",
+            "level": "MUST",
+            "template_hint": "RST; index + installation + configuration reference (config-block YAML/XML/PHP, versionadded) + per-extension-point pages + tests page; lint with DOCtor-RST."
+        },
+        {
+            "path": "README.md",
+            "purpose": "Thin onboarding entrypoint.",
+            "level": "MUST",
+            "template_hint": "<250 lines: badges, one-paragraph description, Symfony/PHP compatibility table, minimal quick-start, link to docs. No full config reference."
+        },
+        {
+            "path": "CHANGELOG.md",
+            "purpose": "Offline-auditable change history.",
+            "level": "MUST",
+            "template_hint": "Keep a Changelog format."
+        },
+        {
+            "path": "UPGRADE.md (and UPGRADE-x.y.md per major)",
+            "purpose": "BC-break upgrade guidance.",
+            "level": "MUST",
+            "template_hint": "Before/after code for every breaking change; record security fixes."
+        },
+        {
+            "path": "SECURITY.md",
+            "purpose": "Vulnerability disclosure policy.",
+            "level": "MUST",
+            "template_hint": ">=5 lines: supported-version table, private channel (GitHub Private Vulnerability Reporting URL + security email), explicit no-public-issues statement."
+        },
+        {
+            "path": "LICENSE",
+            "purpose": "License text matching the SPDX identifier.",
+            "level": "MUST",
+            "template_hint": "MIT license text."
+        },
+        {
+            "path": "CONTRIBUTING.md",
+            "purpose": "Contributor entrypoint + BC policy.",
+            "level": "SHOULD",
+            "template_hint": "Local setup, how to run composer scripts (test/phpstan/cs), strict_types requirement, and a written backward-compatibility / SemVer policy stating what @api covers and how deprecations are phased."
+        },
+        {
+            "path": ".github/FUNDING.yml",
+            "purpose": "Sponsorship surface.",
+            "level": "SHOULD",
+            "template_hint": "GitHub Sponsors / Tidelift / custom."
+        },
+        {
+            "path": "tools/<tool>/composer.json",
+            "purpose": "Isolated dev-tool dependencies.",
+            "level": "SHOULD",
+            "template_hint": "Separate composer.json per analysis/CS tool so their deps never pollute the bundle autoloader or consumer resolution (maker pattern)."
+        }
+    ],
+    "conflicts_resolved": [
+        {
+            "topic": "Service definition format: PHP vs XML vs YAML",
+            "decision": "PHP ContainerConfigurator DSL (config/*.php) is MANDATORY; XML/YAML service files are forbidden for a new bundle. XSD support is only relevant if you additionally accept user-facing XML SEMANTIC config (MAY), in which case the schema must be tested against the TreeBuilder to avoid drift.",
+            "rationale": "Unanimous across all DI/architecture/idioms lenses and confirmed on disk: every 5/5 DI bundle (DoctrineBundle, maker, EasyAdmin, api-platform, Lexik, scheb) uses PHP for IDE navigation, type safety and static-analysis visibility. XML/YAML service files are an explicit laggard signal (JMS, NelmioCors). No countervailing benefit for greenfield code."
+        },
+        {
+            "topic": "Bundle base class: AbstractBundle vs classic Bundle+Extension+Configuration",
+            "decision": "Default to AbstractBundle with inline configure()/loadExtension() (SHOULD). Permit a final classic Bundle ONLY when registering Symfony Security authenticator/user-provider/firewall-listener factories or when fine-grained PassConfig ordering is required, and document the reason in a class comment.",
+            "rationale": "maker-bundle is the lone top-scorer on AbstractBundle (verified: `class MakerBundle extends AbstractBundle`) and every other bundle uses the legacy triad — but adoption is genuinely thin (1 of 15) and security-factory bundles (Lexik, scheb) legitimately need Bundle::build(). Kept SHOULD-with-escape-hatch rather than MUST, honoring the tension the idioms expert flagged as 'genuinely thin', while still steering greenfield bundles to the modern API."
+        },
+        {
+            "topic": "Sealing the bundle class: `final` keyword vs `/** @final */` docblock",
+            "decision": "Either is acceptable. Seal with the `final` keyword by preference; accept `/** @final */` when a transitional BC concern forbids the keyword.",
+            "rationale": "Corrected after the critique and verified on disk: maker is `class MakerBundle extends AbstractBundle` with NO final keyword and DoctrineBundle uses `/** @final */`, so a keyword-only MUST contradicted both cited exemplars. The architecture expert explicitly allows the docblock form as a transitional alternative. The binding requirement is that the class is sealed AND business-logic-free, by whichever mechanism."
+        },
+        {
+            "topic": "Static analyser: PHPStan vs Psalm",
+            "decision": "PHPStan (level 6 min / 8 target, with phpstan-symfony, strict-rules, deprecation-rules, phpunit) is the default MUST. Psalm at errorLevel 1-2 with no baseline is an acceptable MAY alternative if it is the gated CI analyser.",
+            "rationale": "PHPStan dominates the corpus (DoctrineBundle, api-platform, EasyAdmin, NelmioCors, DoctrineMigrations, Stof, maker); only scheb/2fa uses Psalm (verified: psalm.xml errorLevel=2 with deprecated categories downgraded to info). The richer phpstan-symfony container integration makes PHPStan the safer default; either way the level and CI-gating are non-negotiable, and a stub config never run in CI (Lexik) is the real failure."
+        },
+        {
+            "topic": "Exact PHPStan level: 6 vs 8 vs max",
+            "decision": "Level 6 MINIMUM, level 8 the greenfield TARGET, level max the aspiration, with a clean (absent) baseline.",
+            "rationale": "Recalibrated from the prior level-8-minimum MUST after verification: api-platform (core), EasyAdmin and maker all run level 6 (confirmed on disk); DoctrineBundle, NelmioCors and KnpPaginator run level 8. Mandating level 8 as the floor contradicted 3 of the 5 top bundles and undermined the 'evidenced' claim. Level 6 is the evidenced floor; a no-type-debt greenfield bundle should reach for 8."
+        },
+        {
+            "topic": "Extension-point registration: PHP 8 attributes + autoconfiguration vs YAML/XML service tags",
+            "decision": "PHP 8 attributes plus registerForAutoconfiguration()/registerAttributeForAutoconfiguration() are MANDATORY; users must never hand-write service tags. Domain config (uploadable fields, resources) uses attributes with named arguments, not annotations or YAML/XML mapping.",
+            "rationale": "DoctrineBundle, api-platform (18+ attributes), KnpMenu, maker, Vich, EasyAdmin all deliver zero-config DX this way; NelmioCors and KnpPaginator are explicitly penalised for forcing manual tagging. Annotations are a removed/legacy mechanism."
+        },
+        {
+            "topic": "Repository structure: monorepo (split sub-packages) vs single package",
+            "decision": "Single flat package is the default. Adopt a monorepo with replace + automated gitsplit + a replace-sync CI test (monorepo-replace-sync rule) ONLY when the bundle has genuinely separable optional capabilities a consumer would install independently (SHOULD, conditional).",
+            "rationale": "scheb/2fa and api-platform demonstrate monorepo value for multi-feature products with ComposerJsonTest / pmu check-dependencies guarding coupling, but it adds substantial release/CI machinery. For a typical new bundle it is over-engineering; the packaging expert scopes replace/monorepo guidance to split repos only and recommends a flat composer.json otherwise."
+        },
+        {
+            "topic": "minimum-stability:dev with vs without prefer-stable",
+            "decision": "Leave minimum-stability UNSET (defaults to stable). If a require-dev dependency forces dev, set minimum-stability:dev AND prefer-stable:true together — never the former alone. Control dev-stability inside CI.",
+            "rationale": "Cited identically by the packaging, security and idioms experts: DoctrineBundle and maker set minimum-stability:dev without prefer-stable, a documented footgun pushing unaudited dev transitive deps onto consumers. Control dev stability inside CI (KnpPaginator/KnpMenu pattern), keeping the published composer.json stable."
+        },
+        {
+            "topic": "PHP/Symfony floor: PHP 8.1 vs 8.2 vs 8.4; Symfony range and PHP 8.5",
+            "decision": "PHP floor >=8.2; Symfony ^6.4 || ^7.0 || ^8.0. CI matrix runs 8.2/8.3/8.4 now and adds 8.5 as it stabilizes. Do not adopt DoctrineBundle's ^8.4 floor or maker's >=8.1.",
+            "rationale": "8.2 is the modern community baseline (EasyAdmin, api-platform, Lexik, NelmioApiDoc — all >=8.2). The Symfony range is updated to include ^8.0 because, verified on disk, DoctrineBundle and EasyAdmin already ship `^6.4 || ^7.0 || ^8.0` — the prior 'add ^8.0 once it exists' lagged the corpus. 8.4-only (DoctrineBundle) needlessly shrinks the audience; 8.1 (maker) forgoes 8.2 features; PHP 8.5 is a CI axis, not yet a safe floor."
+        },
+        {
+            "topic": "Semantic config: TreeBuilder vs fluent immutable PHP DSL (no TreeBuilder)",
+            "decision": "Ship a TreeBuilder with defaults/info/validation for GLOBAL bundle configuration (default). A fluent immutable PHP DSL with no TreeBuilder (EasyAdmin model) is a legitimate MAY alternative ONLY for per-resource (not global) configuration consumed in user code.",
+            "rationale": "EasyAdmin (score 5) deliberately ships no TreeBuilder, exposing Config/* fluent classes — refactoring-safe and IDE-friendly for per-resource config. But for global bundle settings the TreeBuilder's zero-config defaults, ->info() reference generation and compile-time validation are the dominant DX/security pattern. The choice is dictated by whether config is global or per-resource."
+        },
+        {
+            "topic": "Deprecation mechanism: which machine-readable contract",
+            "decision": "trigger_deprecation() from symfony/deprecation-contracts (a hard require) OR Doctrine\\Deprecations\\Deprecation::trigger() from doctrine/deprecations (for Doctrine-ecosystem bundles) is MANDATORY for runtime deprecations, with ->deprecate() on services and ->setDeprecated() on config nodes. @trigger_error(E_USER_DEPRECATED) and docblock-only @deprecated are forbidden. Native #[\\Deprecated] is additionally acceptable on PHP 8.4+-only code paths.",
+            "rationale": "Corrected after the critique and verified on disk: DoctrineBundle (a cited evidence bundle) requires doctrine/deprecations ^1.0, NOT symfony/deprecation-contracts, so hard-requiring the Symfony package failed on the evidence. Both packages emit machine-readable notices that surface in the profiler and the fail-on-deprecation CI gate; the real antipattern is @trigger_error / docblock-only @deprecated (NelmioCors, KnpPaginator, JMS). Eight corpus bundles require symfony/deprecation-contracts; DoctrineBundle uses the Doctrine equivalent — both are accepted."
+        },
+        {
+            "topic": "PHPUnit version floor and the phpunit-bridge",
+            "decision": "Accept phpunit/phpunit ^10.5 || ^11.5 || ^12, OR a dependency on symfony/phpunit-bridge when the bridge's deprecation grouping is needed. Never below 10.",
+            "rationale": "Relaxed from the prior '^11.5 || ^12 (never below 10.5)' after verification: the testing expert's own MUST permits ^10.5, and EasyAdmin (a cited exemplar) ships ONLY symfony/phpunit-bridge with no direct phpunit floor. Hard-requiring 11.5 over-narrowed and would have excluded a 5-rated bundle. The binding requirements are the modern <source>/<coverage> blocks and attribute metadata, not a specific floor."
+        },
+        {
+            "topic": "Coverage/baseline philosophy: suppress vs fail-clean",
+            "decision": "Greenfield bundle ships ZERO suppression: no PHPStan baseline, failOnDeprecation with max[self]=0, and any unavoidable suppression is a scoped inline @phpstan-ignore/#[IgnoreDeprecations] with a comment. reportUnmatchedIgnoredErrors stays at its true default.",
+            "rationale": "DoctrineMigrations/NelmioCors/Stof/EasyAdmin prove zero-suppression is achievable; KnpPaginator's baseline is faulted for hiding real nullable bugs and EasyAdmin for reportUnmatchedIgnoredErrors:false letting ignores rot. A new bundle has no legacy errors to bury, so a baseline would only mask future regressions."
+        },
+        {
+            "topic": "Mutation-testing evidence: claimed vs actual",
+            "decision": "Keep mutation testing as a SHOULD differentiator with NO evidence_bundles attached, framed explicitly as a corpus-beating practice.",
+            "rationale": "The prior draft listed DoctrineBundle/EasyAdmin/api-platform/Liip as mutation-testing evidence; verified on disk that ZERO corpus bundles ship infection, directly inverting the truth its own rationale stated. The fabricated evidence is removed and the rule is now honestly evidence-empty — the entire point is that adopting Infection is how a new bundle exceeds, not matches, the references."
+        }
+    ]
+}

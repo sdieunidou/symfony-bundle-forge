@@ -1,0 +1,105 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request: ~
+    schedule:
+        - cron: '0 4 * * 1'
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    tests:
+        name: "PHP ${{ matrix.php }} · Symfony ${{ matrix.symfony }} · ${{ matrix.deps }}"
+        runs-on: ubuntu-24.04
+        strategy:
+            fail-fast: false
+            matrix:
+                php: ['8.2', '8.3', '8.4']
+                symfony: ['6.4.*', '7.4.*', '8.0.*']
+                deps: ['highest']
+                exclude:
+                    - { php: '8.2', symfony: '8.0.*' }
+                    - { php: '8.3', symfony: '8.0.*' }
+                include:
+                    - { php: '8.2', symfony: '6.4.*', deps: 'lowest' }
+        env:
+            SYMFONY_REQUIRE: ${{ matrix.symfony }}
+        steps:
+            - uses: actions/checkout@v4.2.2
+
+            - uses: shivammathur/setup-php@2.32.0
+              with:
+                  php-version: ${{ matrix.php }}
+                  ini-values: error_reporting=-1
+                  coverage: none
+                  tools: composer:v2, flex
+
+            - name: Validate composer.json
+              run: composer validate --strict
+
+            - name: Install dependencies
+              uses: ramsey/composer-install@3.1.0
+              with:
+                  dependency-versions: ${{ matrix.deps }}
+
+            - name: Lint the service container
+              run: php tests/run-console.php lint:container
+
+            - name: Run the test suite
+              run: composer test
+    coverage:
+        name: Code coverage
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4.2.2
+
+            - uses: shivammathur/setup-php@2.32.0
+              with:
+                  php-version: '8.3'
+                  coverage: pcov
+                  tools: composer:v2
+
+            - name: Install dependencies
+              uses: ramsey/composer-install@3.1.0
+
+            - name: Collect coverage
+              run: vendor/bin/phpunit --coverage-clover=coverage.xml
+
+            - name: Upload to Codecov
+              uses: codecov/codecov-action@v5.1.2
+              with:
+                  files: coverage.xml
+                  fail_ci_if_error: false
+              env:
+                  CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+    dev-deps:
+        name: Symfony dev (allowed to fail)
+        runs-on: ubuntu-24.04
+        continue-on-error: true
+        env:
+            SYMFONY_REQUIRE: '8.1.*@dev'
+        steps:
+            - uses: actions/checkout@v4.2.2
+
+            - uses: shivammathur/setup-php@2.32.0
+              with:
+                  php-version: '8.4'
+                  coverage: none
+                  tools: composer:v2, flex
+
+            - name: Allow unstable dependencies
+              run: composer config minimum-stability dev
+
+            - name: Install dependencies
+              uses: ramsey/composer-install@3.1.0
+
+            - name: Run the test suite (fail on deprecation)
+              run: composer test

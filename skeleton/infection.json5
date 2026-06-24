@@ -1,0 +1,21 @@
+{
+    // Mutation testing — verifies the test suite detects logic errors, not just
+    // line coverage. The corpus-beating differentiator: no reference bundle ships it.
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    "source": {
+        "directories": [
+            "src"
+        ]
+    },
+    "mutators": {
+        "@default": true
+    },
+    "minMsi": 80,
+    "minCoveredMsi": 90,
+    "logs": {
+        "text": "php://stderr",
+        "stryker": {
+            "report": "main"
+        }
+    }
+}

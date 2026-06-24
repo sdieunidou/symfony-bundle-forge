@@ -1,0 +1,20 @@
+{
+  "name": "symfony-bundle-forge",
+  "owner": {
+    "name": "sdieunidou",
+    "url": "https://github.com/sdieunidou"
+  },
+  "metadata": {
+    "description": "Generate, audit and release state-of-the-art Symfony bundles from a 98-rule canonical rubric.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "symfony-bundle-forge",
+      "source": "./",
+      "description": "Scaffold a rubric-compliant Symfony bundle (Symfony 6.4/7.4/8.x, PHP 8.2+), audit any bundle against 98 rules, and gate releases. Distilled from the 15 most-used community bundles.",
+      "version": "1.0.0",
+      "keywords": ["symfony", "bundle", "scaffold", "audit", "best-practices", "php"]
+    }
+  ]
+}
